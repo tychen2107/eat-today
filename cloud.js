@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.24';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.25';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.24',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.25',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -256,7 +256,7 @@ function optionCard(option, votes, status, isAdmin, type) {
  const map=mapURL(option.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(option.name);
  return `<article class="card shared-card">
  <div class="shared-heading"><h3>${e(option.name)}</h3><a class="shared-map" href="${e(map)}" target="_blank" rel="noopener noreferrer" aria-label="在 Google Maps 開啟 ${e(option.name)}">地圖</a><span class="tag">${label}</span></div>
- ${category||recommender||region?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 推薦</small>`:''}${region?'<small>'+e(region)+'</small>':''}</div>`:''}
+ ${category||recommender||region?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 收藏</small>`:''}${region?'<small>'+e(region)+'</small>':''}</div>`:''}
  ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}
  ${review(option)?'<p><b>評論備註</b><br>'+e(review(option)).replace(/\n/g,'<br>')+'</p>':''}
  ${listEditor()?`<div class="row shared-actions">
