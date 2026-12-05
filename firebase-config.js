@@ -1,2 +1,8 @@
-// 貼上 Firebase 主控台新增 Web App 後提供的 firebaseConfig。
-export const firebaseConfig = null;
+export const firebaseConfig = {
+  apiKey: "AIzaSyC_CuesVhQUXP0sXHdiodhhI1ohf9gEkUk",
+  authDomain: "eat-today-643bb.firebaseapp.com",
+  projectId: "eat-today-643bb",
+  storageBucket: "eat-today-643bb.firebasestorage.app",
+  messagingSenderId: "503233004596",
+  appId: "1:503233004596:web:054c9c4073a9eafc7a7661"
+};
