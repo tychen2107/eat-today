@@ -269,7 +269,7 @@ export function roomsView(type,key) {
  ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}</div>
  <h3>點餐名單</h3>${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${r.type==='list'?`
- ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}</div>`:''}
+ ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}${btn('管理分類','manage-categories',key)}</div>`:''}
  <div class="shared-filters">
  <label class="shared-category">分類<select id="shared-category-filter"><option value="">所有分類</option>${categories.map(category=>`<option value="${e(category)}"${category===categoryFilter?' selected':''}>${e(category)}</option>`).join('')}</select></label>
  ${cities.length||districts.length?`<div class="shared-region-line" aria-label="區域篩選">
@@ -313,6 +313,19 @@ function categoryChoice(fields) {
  const choice=fields['category-choice'];
  if(choice==='new')return required(fields['new-category'],'分類名稱');
  return choice?.startsWith('existing:')?choice.slice('existing:'.length):'';
+}
+function categoryManager(key) {
+ const counts=new Map();
+ for(const option of content.options||[]){
+  const category=categoryOf(option);
+  if(category)counts.set(category,(counts.get(category)||0)+1);
+ }
+ const categories=uniqueSorted([...counts.keys()]);
+ modal(title('管理分類')+ (categories.map(category=>{
+  const target=key+':'+category;
+  return `<div class="card between"><div><b>${e(category)}</b><br><small>${counts.get(category)} 家店</small></div>
+  <div class="row">${btn('改名','rename-category-form',target)}${btn('刪除分類','remove-category',target,'danger')}</div></div>`;
+ }).join('')||'<p class="empty">還沒有分類。新增或編輯店家時可以新增分類。</p>'));
 }
 function optionForm() {
  modal(title('加入店家')+`<form data-form="add-option"><label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
@@ -419,6 +432,17 @@ export async function roomAction(action,value,fields) {
   if(member?.role!=='admin'||!['ordering','closed'].includes(roomState?.status))return;
   const actionTitle=value?'換菜單照片':'新增菜單照片';
   modal(title(actionTitle)+`<form data-form="save-menu-photo" data-id="${e(active+':'+value)}"><label>菜單照片<input name="photo" type="file" accept="image/*" required></label><button class="primary">儲存</button></form>`);return;
+ }
+ if(action==='manage-categories'){
+  if(active===value&&listEditor())categoryManager(value);
+  return;
+ }
+ if(action==='rename-category-form'){
+  const key=value.slice(0,32),category=value.slice(33);
+  if(key!==active||!listEditor()||!category)return;
+  modal(title('修改分類名稱')+`<form data-form="rename-category" data-id="${e(value)}">
+    <label>分類名稱<input name="name" value="${e(category)}" maxlength="60" required></label>
+    <button class="primary">儲存新名稱</button></form>`);return;
  }
  if(action==='toggle-menu-edit'){
   if(active!==value||member?.role!=='admin'||!['ordering','closed','cancelled'].includes(roomState?.status))return;
@@ -581,6 +605,36 @@ export async function roomAction(action,value,fields) {
   batch.update(root(room),{name,when});
   if(name!==roomState.name)batch.update(f.doc(db,'invites',room),{name});
   await batch.commit();if(active===room)close();return;
+ }
+ if(action==='rename-category'||action==='remove-category'){
+  const key=value.slice(0,32),category=value.slice(33);
+  if(key!==active||!listEditor()||!token.test(key)||!category)throw Error('請重新開啟共同清單。');
+  const removing=action==='remove-category';
+  const replacement=removing?'':required(fields.name,'分類名稱');
+  if(replacement===category){close();return;}
+  const options=await f.getDocsFromServer(f.collection(db,'rooms',key,'options'));
+  if(active!==key)throw Error('清單已切換，請重新操作。');
+  const matching=options.docs.filter(doc=>categoryOf(doc.data())===category);
+  if(!matching.length){close();notify('這個分類已沒有店家。');return;}
+  const merging=!removing&&options.docs.some(doc=>categoryOf(doc.data())===replacement);
+  const message=removing?`刪除「${category}」分類？${matching.length} 家店會改為未分類，店家資料會保留。`
+   :merging?`將「${category}」的 ${matching.length} 家店合併到「${replacement}」？`
+   :`將「${category}」的 ${matching.length} 家店改到「${replacement}」？`;
+  if(!confirm(message))return;
+  for(let offset=0;offset<matching.length;offset+=400){
+   const refs=matching.slice(offset,offset+400).map(doc=>doc.ref);
+   await f.runTransaction(db,async tx=>{
+    const fresh=await Promise.all(refs.map(ref=>tx.get(ref)));
+    for(const doc of fresh){
+     if(doc.exists()&&categoryOf(doc.data())===category)tx.update(doc.ref,{category:replacement});
+    }
+   });
+  }
+  if(active===key){
+   if(categoryFilter===category)categoryFilter=replacement;
+   close();refreshRooms();
+  }
+  notify(removing?'分類已刪除，店家已保留。':'分類已更新');return;
  }
  if(action==='save-option'){
   const [room,optionId]=value.split(':');
