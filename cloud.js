@@ -39,6 +39,11 @@ const records = ()=>JSON.parse(localStorage.getItem(roomKey)||'{}');
 function register(key,value) {
  localStorage.setItem(roomKey,JSON.stringify({...records(),[key]:value}));
 }
+function forgetRoom(key) {
+ const known=records();
+ delete known[key];
+ localStorage.setItem(roomKey,JSON.stringify(known));
+}
 async function connect() {
  if(!configured)throw Error('請先設定 Firebase。');
  setup ||= Promise.all([
@@ -100,7 +105,7 @@ async function watch(key,force=false) {
    const entry=await f.getDoc(f.doc(db,'invites',key));
    if(active!==key)return;
    inviteInfo=entry.exists()?entry.data():null;
-   if(!inviteInfo)loadError='找不到這場活動或清單。';
+   if(!inviteInfo){forgetRoom(key);loadError='找不到這場活動或清單。';}
    refreshRooms();return;
   }
   member=own.data();
@@ -109,6 +114,7 @@ async function watch(key,force=false) {
    if(active!==key)return;
    roomState=snap.data();
    if(roomState)register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});
+   else{forgetRoom(key);loadError='這場活動已刪除。';}
    refreshRooms();
   },failure));
   for(const name of children){
@@ -127,9 +133,11 @@ function eventIndex() {
  if(!eventIndexLoaded){
   eventIndexLoaded=true;
   void connect().then(async ctx=>{
-   await user(ctx);
+   const account=await user(ctx);
    const rooms=Object.entries(records()).filter(([,item])=>item.type==='event');
    await Promise.allSettled(rooms.map(async ([key])=>{
+    const own=await ctx.f.getDocFromServer(ctx.f.doc(ctx.db,'rooms',key,'members',account.uid));
+    if(!own.exists()){forgetRoom(key);return;}
     const snap=await ctx.f.getDocFromServer(ctx.f.doc(ctx.db,'rooms',key));
     if(snap.exists()){
      const {name,type,status,when}=snap.data();
@@ -234,6 +242,7 @@ export function roomsView(type,key) {
  if(!member && inviteInfo) return `<div class="card"><h2>${e(inviteInfo.name)}</h2><form data-form="join-room" data-id="${key}"><label>你的暱稱<input name="nick" required maxlength="30"></label><button class="primary">加入</button></form></div>`;
  if(!roomState)return '<p class="empty">載入中…</p>';
  const r=roomState, isAdmin=r.owner===myUid || member?.role==='admin';
+ if(r.status==='deleting')return `<div class="card"><h2>${e(r.name)}</h2><p>這場活動正在刪除。</p><div class="row">${btn('返回','room-back')}${isAdmin?btn('繼續刪除','delete-event',key,'danger'):''}</div></div>`;
  const options=content.options||[],orders=content.orders||[];
  const candidateIds=new Set(options.map(option=>option.id));
  const votes=(content.votes||[]).filter(vote=>candidateIds.has(vote.option));
@@ -255,9 +264,9 @@ export function roomsView(type,key) {
  const canAdd=r.type==='list'?(isAdmin||member?.role==='edit'):r.status==='voting';
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
  return `<div class="card"><div class="between"><h2>${e(r.name)}</h2>${btn('返回','room-back','','plain')}</div>
- <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}</div></div>
+ <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}${r.type==='list'?btn('退出清單','leave-list',key,'danger'):''}</div></div>
  ${picked?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
- ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
+ ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${btn('刪除活動','delete-event',key,'danger')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
  ${r.status==='voting'||r.status==='chosen'?btn('開放點餐','menu-form') : ''}
  ${r.status==='ordering'?btn('截止點餐','finish-orders','','danger'):''}</div>`:''}
  ${r.status==='ordering'||r.status==='closed'||r.status==='cancelled'?`<section class="card"><div class="menu-section-heading"><h2>${r.status==='cancelled'?'活動已取消':r.status==='closed'?'點餐已截止':'看菜單・填點餐'}</h2>${canEditMenus?btn(editingMenus?'完成':'編輯','toggle-menu-edit',key):''}</div><p>${e(r.shop)}</p>
@@ -477,6 +486,49 @@ export async function roomAction(action,value,fields) {
  const recovery=(key)=>f.doc(db,'recovery',key);
  const own=(key)=>f.doc(db,'rooms',key,'members',uid);
  const child=(type,key)=>f.doc(db,'rooms',active,type,key);
+ if(action==='leave-list'){
+  const key=value;
+  if(active!==key||roomState?.type!=='list'||!member)throw Error('請重新開啟共同清單。');
+  const recoveryNote=member.role==='admin'?' 請先保留管理恢復碼，之後可以用它接回管理權限。':' 之後仍可透過邀請連結加入。';
+  if(!confirm(`退出「${roomState.name}」？店家和其他成員會保留。${recoveryNote}`))return;
+  await f.deleteDoc(own(key));
+  forgetRoom(key);
+  if(active===key){release();close();editRoom('');}
+  notify('已退出共同清單');return;
+ }
+ if(action==='delete-event'){
+  const key=value;
+  if(active!==key||roomState?.type!=='event'||member?.role!=='admin')throw Error('請以主揪身分開啟活動。');
+  if(roomState.status!=='deleting'){
+   if(!confirm(`永久刪除「${roomState.name}」？菜單、候選店家、投票和點餐名單都會刪除。`))return;
+   await f.updateDoc(root(key),{status:'deleting'});
+  }
+  // Keep the current administrator until the final batch so an interrupted deletion can resume.
+  const paths=children.concat(['claims','members']);
+  const collections=await Promise.all(paths.map(name=>f.getDocsFromServer(f.collection(db,'rooms',key,name))));
+  for(const [index,snapshot] of collections.entries()){
+   const docs=snapshot.docs.filter(doc=>paths[index]!=='members'||doc.id!==uid);
+   for(let offset=0;offset<docs.length;offset+=400){
+    const batch=f.writeBatch(db);
+    for(const doc of docs.slice(offset,offset+400))batch.delete(doc.ref);
+    await batch.commit();
+   }
+  }
+  const final=f.writeBatch(db);
+  final.delete(f.doc(db,'invites',key));
+  const code=localStorage.getItem('eat-today-recovery-'+key);
+  if(code&&token.test(code)){
+   const savedCode=await f.getDocFromServer(recovery(code));
+   if(savedCode.data()?.room===key)final.delete(recovery(code));
+  }
+  final.delete(own(key));
+  final.delete(root(key));
+  await final.commit();
+  forgetRoom(key);
+  localStorage.removeItem('eat-today-recovery-'+key);
+  if(active===key){release();close();editRoom('');}
+  notify('活動已刪除');return;
+ }
  if(action==='create-room'||action==='copy-event'){
   const isCopy=action==='copy-event';
   const name=required(fields.name,'名稱'),nick=required(isCopy?member?.nick:fields.nick,'暱稱');
