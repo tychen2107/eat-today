@@ -57,3 +57,6 @@
 .draw-count { margin: 7px 0; }
 .shared-draw-controls { justify-content: space-between; }
 #order-copy-text { min-height: 12em; }
+.invite-preview { margin-bottom: 10px; }
+.invite-preview img { flex: 0 0 48px; border-radius: 10px; }
+#invite-share-link { margin-bottom: 10px; }

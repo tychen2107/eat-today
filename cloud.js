@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.21';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.23';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.21',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.23',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -520,10 +520,26 @@ export async function roomAction(action,value,fields) {
  if(action==='recover'){
   modal(title('接回管理權限')+'<form data-form="claim-room"><label>管理恢復碼<input name="code" required maxlength="32"></label><label>暱稱<input name="nick" required maxlength="30"></label><button class="primary">接回</button></form>');return;
  }
- if(action==='share'){
+ if(['share','copy-invite-link','system-share-invite'].includes(action)){
+  if(!roomState||active!==value||!token.test(value))return;
   const url=new URL('./',location.href);url.searchParams.set('join',value);
-  if(navigator.share){try{await navigator.share({title:roomState.name,url:url.href});}catch(error){if(error.name!=='AbortError')throw error;}}
-  else {await navigator.clipboard.writeText(url.href);notify('邀請連結已複製');}
+  if(action==='share'){
+   modal(title('分享邀請')+`<div class="card">
+   <div class="row invite-preview"><img src="icon-food-large-192.png" width="48" height="48" alt=""><div><strong>${e(roomState.name)}</strong><br><small>今天吃什麼</small></div></div>
+   <label>邀請連結<input id="invite-share-link" readonly value="${e(url.href)}"></label>
+   <div class="row">${btn('複製邀請連結','copy-invite-link',value,'primary')}${typeof navigator.share==='function'?btn('手機分享','system-share-invite',value):''}</div>
+   </div>`);return;
+  }
+  if(action==='system-share-invite'){
+   try{await navigator.share({title:roomState.name,url:url.href});}
+   catch(error){if(error.name!=='AbortError')throw error;}
+   return;
+  }
+  try{await navigator.clipboard.writeText(url.href);notify('已複製邀請連結');}
+  catch{
+   const field=document.getElementById('invite-share-link');
+   field?.focus();field?.select();notify('請長按邀請連結複製');
+  }
   return;
  }
  const ctx=await connect(), account=await user(ctx), {f,db}=ctx, uid=account.uid;
