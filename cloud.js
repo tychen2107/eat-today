@@ -106,21 +106,34 @@ function review(option) {
 function listEditor() {
  return roomState?.type==='list' && ['admin','edit'].includes(member?.role);
 }
+const listFilters=[['all','全部'],['no','未食'],['yes','已食'],['again','可再吃'],['archive','掰掰（封存）']];
+function listMatches(option,filter) {
+ const disposition=option.disposition||'';
+ if(filter==='archive')return disposition==='archive';
+ if(disposition==='archive')return false;
+ if(filter==='again')return disposition==='again';
+ if(filter==='yes'||filter==='no')return eaten(option)===(filter==='yes');
+ return true;
+}
 function optionCard(option, votes, status, isAdmin, type) {
  const shared=type==='list';
+ const archived=shared&&option.disposition==='archive';
+ const label=archived?'掰掰・已封存':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
  const recommender=option.recommender??legacyField(option,'推薦人');
  const note=shared?option.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):option.note;
  const selected=votes.find(vote=>vote.id===myUid)?.option===option.id;
  const count=votes.filter(vote=>vote.option===option.id).length;
- return `<article class="card"><div class="between"><h3>${e(option.name)}</h3>${type==='event'?'<span>'+count+' 票</span>':shared?'<span class="tag">'+(eaten(option)?'已食':'未食')+'</span>':''}</div>
+ return `<article class="card"><div class="between"><h3>${e(option.name)}</h3>${type==='event'?'<span>'+count+' 票</span>':shared?'<span class="tag">'+label+'</span>':''}</div>
  ${shared&&recommender?'<p class="sub">推薦人 '+e(recommender)+'</p>':''}
  ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}
  ${shared&&review(option)?'<p><b>評論備註</b><br>'+e(review(option)).replace(/\n/g,'<br>')+'</p>':''}<div class="row">${maps(option)}
  ${status==='voting'?btn(selected?'已投這家':'投這家','vote',option.id,selected?'primary':'light'):''}
  ${isAdmin&&status==='voting'?btn('公布這家','winner',option.id):''}
- ${shared&&listEditor()?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
+ ${shared&&listEditor()&&!archived?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
+ ${shared&&listEditor()&&eaten(option)&&!archived?btn(option.disposition==='again'?'取消可再吃':'可再吃','shared-again',option.id):''}
+ ${shared&&listEditor()&&eaten(option)?btn(archived?'移回已食':'掰掰・封存',archived?'shared-unarchive':'shared-archive',option.id):''}
  ${shared&&listEditor()?btn('編輯評論','shared-review-form',option.id):''}
- ${type==='list'&&(isAdmin||member?.role==='edit')?btn('移除','remove-option',option.id,'danger'):''}
+ ${type==='list'&&!archived&&(isAdmin||member?.role==='edit')?btn('移除','remove-option',option.id,'danger'):''}
  </div></article>`;
 }
 export function roomsView(type,key) {
@@ -137,8 +150,7 @@ export function roomsView(type,key) {
  if(!roomState)return '<p class="empty">載入中…</p>';
  const r=roomState, isAdmin=r.owner===myUid || member?.role==='admin';
  const options=content.options||[],votes=content.votes||[],orders=content.orders||[];
- const visible=r.type==='list'&&eatenFilter!=='all'
-  ?options.filter(option=>eaten(option)===(eatenFilter==='yes')):options;
+ const visible=r.type==='list'?options.filter(option=>listMatches(option,eatenFilter)):options;
  const picked=options.find(option=>option.id===r.winner);
  const canAdd=r.type==='list'?(isAdmin||member?.role==='edit'):r.status==='voting';
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
@@ -153,7 +165,7 @@ export function roomsView(type,key) {
  <h3>點餐名單</h3>${orders.map(order=>`<p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${canAdd?btn(r.type==='list'?'＋ 加店':'＋ 提名店家','option-form','','primary'):''}
  ${r.type==='list'&&canAdd?btn('匯入共同清單','shared-import-form',key):''}
- ${r.type==='list'?'<div class="row" aria-label="用餐狀態">'+[['all','全部'],['yes','已食'],['no','未食']].map(([key,label])=>btn(label,'shared-filter',key,eatenFilter===key?'primary':'light')).join('')+'</div>':''}
+ ${r.type==='list'?'<div class="row" aria-label="用餐狀態">'+listFilters.map(([key,label])=>btn(label,'shared-filter',key,eatenFilter===key?'primary':'light')).join('')+'</div>':''}
  ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||(r.type==='list'?'<p class="empty">這個篩選下沒有店家。</p>':'')}`;
 }
 async function menuImage(file) {
@@ -187,7 +199,7 @@ export async function roomAction(action,value,fields) {
  if(action==='room-retry'){await watch(value,true);return;}
  if(action==='new-room'){roomForm(value);return;}
  if(action==='shared-filter'){
-  if(roomState?.type==='list'&&['all','yes','no'].includes(value)){eatenFilter=value;refreshRooms();}
+  if(roomState?.type==='list'&&listFilters.some(([key])=>key===value)){eatenFilter=value;refreshRooms();}
   return;
  }
  if(action==='shared-review-form'){
@@ -272,14 +284,29 @@ export async function roomAction(action,value,fields) {
   localStorage.setItem('eat-today-recovery-'+key,code);
   close();await watch(key,true);editRoom(key);return;
  }
- if(action==='shared-eaten'||action==='save-shared-review'){
-  const [room,optionId]=action==='shared-eaten'?[active,value]:value.split(':');
+ if(['shared-eaten','shared-again','shared-archive','shared-unarchive','save-shared-review'].includes(action)){
+  const isReview=action==='save-shared-review';
+  const [room,optionId]=isReview?value.split(':'):[active,value];
   const option=content.options?.find(item=>item.id===optionId);
   if(!listEditor()||room!==active||!option)throw Error('請重新開啟共同清單。');
-  const patch=action==='shared-eaten'?{eaten:!eaten(option)}:{review:fields.review.trim()};
+  let patch,message;
+  if(isReview){
+   patch={review:fields.review.trim()};
+   message='評論已儲存';
+  }else if(action==='shared-eaten'){
+   if(option.disposition==='archive')return;
+   patch={eaten:!eaten(option),disposition:''};
+   message=patch.eaten?'已標為已食':'已標為未食';
+  }else{
+   const archived=option.disposition==='archive';
+   if(!eaten(option)||archived!==(action==='shared-unarchive'))return;
+   const disposition=action==='shared-archive'?'archive':action==='shared-again'&&option.disposition!=='again'?'again':'';
+   patch={eaten:true,disposition};
+   message=disposition==='archive'?'已移到「掰掰」封存區':disposition==='again'?'已標為可再吃':archived?'已移回已食':'已取消可再吃';
+  }
   await f.updateDoc(child('options',optionId),patch);
-  if(action==='save-shared-review'&&active===room)close();
-  notify(action==='shared-eaten'?(patch.eaten?'已標為已食':'已標為未食'):'評論已儲存');
+  if(isReview&&active===room)close();
+  notify(message);
   return;
  }
  if(action==='import-shared'){
