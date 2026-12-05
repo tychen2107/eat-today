@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {btn, close, e, editRoom, id, mapURL, maps, modal, notify, refreshRooms, stores, title} from './app.js';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, refreshRooms, stores, title} from './app.js?v=1.0.19';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false;
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.19',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -27,7 +27,7 @@ document.addEventListener('change',event=>{
  else if(event.target.id==='shared-city-filter'){cityFilter=event.target.value;districtFilter='';}
  else if(event.target.id==='shared-district-filter')districtFilter=event.target.value;
  else if(event.target.name==='city'&&event.target.form?.querySelector('#district-options')){
-  event.target.form.querySelector('#district-options').innerHTML=districtOptions(event.target.value.trim());
+  event.target.form.querySelector('#district-options').innerHTML=districtOptions(event.target.value.trim(),event.target.form.dataset.form==='store'?stores():content.options||[]);
   return;
  }
  else return;
@@ -158,24 +158,24 @@ function legacyField(option,label) {
 }
 const categoryOf=x=>x.category??legacyField(x,'分類');
 const regionOf=x=>x.region??legacyField(x,'區域');
-function regionParts(option) {
+export function regionParts(option) {
  const region=regionOf(option).trim();
  if(region.endsWith('｜'))return [region.slice(0,-1),''];
  if(region.startsWith('｜'))return ['',region.slice(1)];
  const parts=region.match(/^(.+?)[｜ ](.+)$/)||region.match(/^(.+?[縣市])(.*)$/);
  return parts?[parts[1],parts[2].trim()]:['',region];
 }
-const formatRegion=fields=>{
+export const formatRegion=fields=>{
  const city=fields.city.trim(),district=fields.district.trim();
  return city||district?city+'｜'+district:'';
 };
-const regionLabel=option=>regionParts(option).filter(Boolean).join(' ');
+export const regionLabel=option=>regionParts(option).filter(Boolean).join(' ');
 const uniqueSorted=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
 const taiwanCities='台北市 新北市 基隆市 桃園市 新竹市 新竹縣 苗栗縣 台中市 彰化縣 南投縣 雲林縣 嘉義市 嘉義縣 台南市 高雄市 屏東縣 宜蘭縣 花蓮縣 台東縣 澎湖縣 金門縣 連江縣'.split(' ');
 const taipeiDistricts='中正區 大同區 中山區 松山區 大安區 萬華區 信義區 士林區 北投區 內湖區 南港區 文山區'.split(' ');
 const optionsHtml=items=>items.map(item=>'<option value="'+e(item)+'"></option>').join('');
-function districtOptions(city) {
- const known=(content.options||[]).map(regionParts).filter(([name])=>name===city).map(([,district])=>district);
+function districtOptions(city,options) {
+ const known=options.map(regionParts).filter(([name])=>name===city).map(([,district])=>district);
  return optionsHtml(uniqueSorted([...(city==='台北市'?taipeiDistricts:[]),...known]));
 }
 const ownsOrder=x=>x.author===myUid||(!x.author&&x.id===myUid);
@@ -306,17 +306,21 @@ async function menuImage(file) {
 function roomForm(type) {
  modal(title(type==='list'?'新增共享清單':'建立揪吃活動')+`<form data-form="create-room" data-id="${type}"><label>名稱<input name="name" maxlength="80" required></label><label>你的暱稱<input name="nick" maxlength="30" required></label>${type==='event'?'<label>日期與時間（台灣時間）<input name="when" type="datetime-local"></label>':'<label>邀請者權限<select name="mode"><option value="read">可以查看</option><option value="edit">可以一起新增或移除</option></select></label>'}<button class="primary">建立</button></form>`);
 }
-function sharedFields(option={}) {
- const categories=[...new Set((content.options||[]).map(categoryOf).filter(Boolean))];
+export function regionFields(option,options) {
  const [city,district]=regionParts(option);
- const cities=uniqueSorted([...taiwanCities,...(content.options||[]).map(x=>regionParts(x)[0])]);
+ const cities=uniqueSorted([...taiwanCities,...options.map(x=>regionParts(x)[0])]);
+ return `<div class="shared-region-line">
+ <label>縣市／城市<input name="city" maxlength="39" list="city-options" value="${e(city)}" placeholder="例如台北市"></label>
+ <label>行政區<input name="district" maxlength="40" list="district-options" value="${e(district)}" placeholder="例如中山區"></label>
+ </div><datalist id="city-options">${optionsHtml(cities)}</datalist><datalist id="district-options">${districtOptions(city,options)}</datalist>`;
+}
+function sharedFields(option={}) {
+ const options=content.options||[];
+ const categories=[...new Set(options.map(categoryOf).filter(Boolean))];
  const current=categoryOf(option);
  return `<label>分類<select name="category-choice"><option value="">未分類</option>${categories.map(category=>`<option value="existing:${e(category)}"${category===current?' selected':''}>${e(category)}</option>`).join('')}<option value="new">＋ 新增分類</option></select></label>
  <label class="new-category-field" hidden>新分類名稱<input name="new-category" maxlength="60" disabled></label>
- <div class="shared-region-line">
- <label>縣市／城市<input name="city" maxlength="39" list="city-options" value="${e(city)}" placeholder="例如台北市"></label>
- <label>行政區<input name="district" maxlength="40" list="district-options" value="${e(district)}" placeholder="例如中山區"></label>
- </div><datalist id="city-options">${optionsHtml(cities)}</datalist><datalist id="district-options">${districtOptions(city)}</datalist>`;
+ ${regionFields(option,options)}`;
 }
 function categoryChoice(fields) {
  const choice=fields['category-choice'];
@@ -382,7 +386,7 @@ export async function roomAction(action,value,fields) {
   if(await clearMenuPhotos(ctx.f,ctx.db,value))notify('菜單照片已清除');
   return;
  }
- if(action==='room-back'){release();editRoom('');return;}
+ if(action==='room-back'){release();backFromRoom();return;}
  if(action==='open-room'){eventIndexLoaded=false;editRoom(value);return;}
  if(action==='room-retry'){await watch(value,true);return;}
  if(action==='new-room'){roomForm(value);return;}

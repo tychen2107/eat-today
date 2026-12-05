@@ -1,6 +1,6 @@
-const CACHE='eat-today-1.0.18';
-const assets=['./','./index.html','./style.css','./app.js','./cloud.js','./shared-list.css','./firebase-config.js','./manifest.webmanifest',
- ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./'+x+'.webp'),'./icon-food-192.png','./icon-food-512.png'];
+const CACHE='eat-today-1.0.20';
+const assets=['./','./index.html','./style.css','./app.js?v=1.0.19','./cloud.js?v=1.0.19','./shared-list.css?v=1.0.19','./firebase-config.js','./manifest.webmanifest',
+ ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./'+x+'.webp'),'./icon-food-192.png','./icon-food-512.png','./icon-food-maskable-512.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
@@ -8,7 +8,7 @@ self.addEventListener('fetch',event=>{
  if(event.request.method!=='GET'||url.origin!==location.origin||!url.href.startsWith(self.registration.scope))return;
  event.respondWith(fetch(event.request).catch(async()=>{
   const cache=await caches.open(CACHE);
-  return (await cache.match(event.request,{ignoreSearch:true})) ||
+  return (await cache.match(event.request,{ignoreSearch:!url.searchParams.has('v')})) ||
     (event.request.mode==='navigate' ? await cache.match('./index.html') : null) ||
     new Response('',{status:503});
  }));
