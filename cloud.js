@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.23';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.24';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.23',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.24',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -240,7 +240,7 @@ async function drawShared(key) {
 function optionCard(option, votes, status, isAdmin, type) {
  const shared=type==='list';
  const archived=shared&&option.disposition==='archive';
- const label=archived?'已封存':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
+ const label=archived?'吃過就好':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
  const recommender=option.recommender??legacyField(option,'推薦人');
  const note=shared?option.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('區域：')&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):option.note;
  if(!shared){
@@ -262,7 +262,7 @@ function optionCard(option, votes, status, isAdmin, type) {
  ${listEditor()?`<div class="row shared-actions">
  ${!archived?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
  ${eaten(option)&&!archived?btn(option.disposition==='again'?'取消可再吃':'可再吃','shared-again',option.id):''}
- ${eaten(option)?btn(archived?'移回已食':'封存',archived?'shared-unarchive':'shared-archive',option.id):''}
+ ${eaten(option)?btn(archived?'移回已食':'吃過就好',archived?'shared-unarchive':'shared-archive',option.id):''}
  ${btn('編輯店家','edit-option',option.id)}
  ${btn('編輯評論','shared-review-form',option.id)}
  ${!archived?btn('移除','remove-option',option.id,'danger'):''}
@@ -520,20 +520,15 @@ export async function roomAction(action,value,fields) {
  if(action==='recover'){
   modal(title('接回管理權限')+'<form data-form="claim-room"><label>管理恢復碼<input name="code" required maxlength="32"></label><label>暱稱<input name="nick" required maxlength="30"></label><button class="primary">接回</button></form>');return;
  }
- if(['share','copy-invite-link','system-share-invite'].includes(action)){
+ if(['share','copy-invite-link'].includes(action)){
   if(!roomState||active!==value||!token.test(value))return;
   const url=new URL('./',location.href);url.searchParams.set('join',value);
   if(action==='share'){
    modal(title('分享邀請')+`<div class="card">
    <div class="row invite-preview"><img src="icon-food-large-192.png" width="48" height="48" alt=""><div><strong>${e(roomState.name)}</strong><br><small>今天吃什麼</small></div></div>
    <label>邀請連結<input id="invite-share-link" readonly value="${e(url.href)}"></label>
-   <div class="row">${btn('複製邀請連結','copy-invite-link',value,'primary')}${typeof navigator.share==='function'?btn('手機分享','system-share-invite',value):''}</div>
+   <div class="row">${btn('複製邀請連結','copy-invite-link',value,'primary')}</div>
    </div>`);return;
-  }
-  if(action==='system-share-invite'){
-   try{await navigator.share({title:roomState.name,url:url.href});}
-   catch(error){if(error.name!=='AbortError')throw error;}
-   return;
   }
   try{await navigator.clipboard.writeText(url.href);notify('已複製邀請連結');}
   catch{

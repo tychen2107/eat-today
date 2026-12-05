@@ -1,4 +1,4 @@
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.23';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.24';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
