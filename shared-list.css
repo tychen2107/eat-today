@@ -27,3 +27,8 @@
 .shared-card .shared-actions { margin-top: 11px; gap: 6px; }
 .shared-actions button { padding: 6px 9px; font-size: .86rem; }
 .shared-actions .danger { margin-inline-start: auto; }
+.event-menu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.event-menu-grid:not(:empty) { margin: 8px 0 12px; }
+.event-menu-grid .menu-photo { height: 130px; }
+.event-order { padding: 6px 0; }
+.event-order p { flex: 1 1 145px; margin: 0; }

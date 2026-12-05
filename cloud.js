@@ -4,16 +4,17 @@ import {btn, close, e, editRoom, id, mapURL, maps, modal, notify, refreshRooms, 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
 let setup, subscriptions = [], active = '', roomState, member, inviteInfo, loadError, myUid;
-const children = ['options','votes','orders'];
-let content = {};
-let eatenFilter = 'all', categoryFilter = '';
+const children = ['options','votes','orders','menus'];
+let content = {}, eventIndexLoaded=false;
+let eatenFilter = 'all', categoryFilter = '', regionFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
 sharedStyles.href=new URL('./shared-list.css',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
- if(event.target.id!=='shared-category-filter')return;
- categoryFilter=event.target.value;
+ if(event.target.id==='shared-category-filter')categoryFilter=event.target.value;
+ else if(event.target.id==='shared-region-filter')regionFilter=event.target.value;
+ else return;
  refreshRooms();
 });
 const token = /^[0-9a-f]{32}$/;
@@ -64,7 +65,7 @@ export const cloud = {
 function release() {
  subscriptions.forEach(stop=>stop());
  subscriptions=[];
- eatenFilter='all';categoryFilter='';
+ eatenFilter='all';categoryFilter='';regionFilter='';
  active='';roomState=null;member=null;inviteInfo=null;loadError='';content={};
 }
 async function watch(key,force=false) {
@@ -90,7 +91,7 @@ async function watch(key,force=false) {
   subscriptions.push(f.onSnapshot(f.doc(db,'rooms',key),snap=>{
    if(active!==key)return;
    roomState=snap.data();
-   if(roomState)register(key,{name:roomState.name,type:roomState.type});
+   if(roomState)register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});
    refreshRooms();
   },failure));
   for(const name of children){
@@ -102,10 +103,38 @@ async function watch(key,force=false) {
   }
  }catch(error){if(active===key){loadError=error.message;refreshRooms();}}
 }
+function eventDate(when) {
+ return when?'日期 '+when:'日期未設定';
+}
+function eventIndex() {
+ if(!eventIndexLoaded){
+  eventIndexLoaded=true;
+  void connect().then(async ctx=>{
+   await user(ctx);
+   const rooms=Object.entries(records()).filter(([,item])=>item.type==='event');
+   await Promise.allSettled(rooms.map(async ([key])=>{
+    const snap=await ctx.f.getDocFromServer(ctx.f.doc(ctx.db,'rooms',key));
+    if(snap.exists()){
+     const {name,type,status,when}=snap.data();
+     register(key,{name,type,status,when});
+    }
+   }));
+   if(!active)refreshRooms();
+  }).catch(()=>{eventIndexLoaded=false;});
+ }
+ const entries=Object.entries(records()).filter(([,item])=>item.type==='event').sort(([,a],[,b])=>(b.when||'').localeCompare(a.when||''));
+ const cards=items=>items.map(([key,item])=>`<div class="card between"><div><b>${e(item.name)}</b><br><small>${e(eventDate(item.when))}${item.status==='cancelled'?' · 已取消':''}</small></div>${btn('開啟','open-room',key)}</div>`).join('');
+ const ended=item=>['closed','cancelled'].includes(item.status);
+ return `${cards(entries.filter(([,item])=>!ended(item)))||'<p class="empty">目前沒有進行中的揪吃。</p>'}<details><summary>已結束的揪吃與點餐名單</summary>${cards(entries.filter(([,item])=>ended(item)))||'<p class="empty">還沒有已結束的揪吃。</p>'}</details>`;
+}
 function legacyField(option,label) {
  const prefix=label+'：';
  return option.note?.split('\n').find(line=>line.startsWith(prefix))?.slice(prefix.length)||'';
 }
+const categoryOf=x=>x.category??legacyField(x,'分類');
+const regionOf=x=>x.region??legacyField(x,'區域');
+const ownsOrder=x=>x.author===myUid||(!x.author&&x.id===myUid);
+const menuSlots=['1','2','3','4','5'];
 function eaten(option) {
  return option.eaten ?? option.note?.split('\n').includes('已食') ?? false;
 }
@@ -129,26 +158,28 @@ function optionCard(option, votes, status, isAdmin, type) {
  const archived=shared&&option.disposition==='archive';
  const label=archived?'已封存':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
  const recommender=option.recommender??legacyField(option,'推薦人');
- const note=shared?option.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):option.note;
+ const note=shared?option.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('區域：')&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):option.note;
  if(!shared){
   const selected=votes.find(vote=>vote.id===myUid)?.option===option.id;
   const count=votes.filter(vote=>vote.option===option.id).length;
   return `<article class="card"><div class="between"><h3>${e(option.name)}</h3><span>${count} 票</span></div>
   ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}<div class="row">${maps(option)}
   ${status==='voting'?btn(selected?'已投這家':'投這家','vote',option.id,selected?'primary':'light'):''}
-  ${isAdmin&&status==='voting'?btn('公布這家','winner',option.id):''}</div></article>`;
+  ${isAdmin&&status==='voting'?btn('公布這家','winner',option.id):''}
+  ${status==='voting'&&(isAdmin||option.author===myUid)?btn('編輯','edit-option',option.id)+btn('刪除','remove-option',option.id,'danger'):''}</div></article>`;
  }
- const category=legacyField(option,'分類');
+ const category=categoryOf(option),region=regionOf(option);
  const map=mapURL(option.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(option.name);
  return `<article class="card shared-card">
  <div class="shared-heading"><h3>${e(option.name)}</h3><a class="shared-map" href="${e(map)}" target="_blank" rel="noopener noreferrer" aria-label="在 Google Maps 開啟 ${e(option.name)}">地圖</a><span class="tag">${label}</span></div>
- ${category||recommender?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 推薦</small>`:''}</div>`:''}
+ ${category||recommender||region?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 推薦</small>`:''}${region?'<small>'+e(region)+'</small>':''}</div>`:''}
  ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}
  ${review(option)?'<p><b>評論備註</b><br>'+e(review(option)).replace(/\n/g,'<br>')+'</p>':''}
  ${listEditor()?`<div class="row shared-actions">
  ${!archived?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
  ${eaten(option)&&!archived?btn(option.disposition==='again'?'取消可再吃':'可再吃','shared-again',option.id):''}
  ${eaten(option)?btn(archived?'移回已食':'封存',archived?'shared-unarchive':'shared-archive',option.id):''}
+ ${btn('編輯店家','edit-option',option.id)}
  ${btn('編輯評論','shared-review-form',option.id)}
  ${!archived?btn('移除','remove-option',option.id,'danger'):''}
  </div>`:''}</article>`;
@@ -158,7 +189,7 @@ export function roomsView(type,key) {
  if(!key){
   if(active)release();
   return `<div class="card between"><h2>${type==='list'?'共享清單':'揪吃活動'}</h2>${btn(type==='list'?'＋ 開清單':'＋ 開一場','new-room',type,'primary')}</div><div class="row">${btn('貼邀請連結','join-link')}${btn('管理恢復碼','recover')}</div>`+
-  (Object.entries(records()).filter(([,item])=>item.type===type).map(([code,item])=>`<div class="card between"><b>${e(item.name)}</b>${btn('開啟','open-room',code)}</div>`).join('')||'<p class="empty">建立後可以把連結分享到 LINE。</p>');
+  (type==='event'?eventIndex():Object.entries(records()).filter(([,item])=>item.type===type).map(([code,item])=>`<div class="card between"><b>${e(item.name)}</b>${btn('開啟','open-room',code)}</div>`).join('')||'<p class="empty">建立後可以把連結分享到 LINE。</p>');
  }
  if(!token.test(key))return '<div class="card">邀請連結格式不正確。</div>'+btn('返回','room-back');
  void watch(key);
@@ -166,26 +197,34 @@ export function roomsView(type,key) {
  if(!member && inviteInfo) return `<div class="card"><h2>${e(inviteInfo.name)}</h2><form data-form="join-room" data-id="${key}"><label>你的暱稱<input name="nick" required maxlength="30"></label><button class="primary">加入</button></form></div>`;
  if(!roomState)return '<p class="empty">載入中…</p>';
  const r=roomState, isAdmin=r.owner===myUid || member?.role==='admin';
- const options=content.options||[],votes=content.votes||[],orders=content.orders||[];
- const categories=[...new Set(options.map(option=>legacyField(option,'分類')).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+ const options=content.options||[],orders=content.orders||[];
+ const candidateIds=new Set(options.map(option=>option.id));
+ const votes=(content.votes||[]).filter(vote=>candidateIds.has(vote.option));
+ const categories=[...new Set(options.map(categoryOf).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
  if(r.type==='list'&&categoryFilter&&!categories.includes(categoryFilter))categoryFilter='';
- const visible=r.type==='list'?options.filter(option=>listMatches(option,eatenFilter)&&(!categoryFilter||legacyField(option,'分類')===categoryFilter)):options;
+ const regions=[...new Set(options.map(regionOf).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+ if(r.type==='list'&&regionFilter&&!regions.includes(regionFilter))regionFilter='';
+ const visible=r.type==='list'?options.filter(option=>listMatches(option,eatenFilter)&&(!categoryFilter||categoryOf(option)===categoryFilter)&&(!regionFilter||regionOf(option)===regionFilter)):options;
+ const menus=[...(r.menu?[{id:'legacy',photo:r.menu}]:[]),...(content.menus||[])];
  const picked=options.find(option=>option.id===r.winner);
  const canAdd=r.type==='list'?(isAdmin||member?.role==='edit'):r.status==='voting';
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
  return `<div class="card"><div class="between"><h2>${e(r.name)}</h2>${btn('返回','room-back','','plain')}</div>
- <p>${e(r.when||'')}${r.when?'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}</div></div>
+ <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}</div></div>
  ${picked?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
- ${r.type==='event'&&isAdmin?`<div class="row">${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
+ ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
  ${r.status==='voting'||r.status==='chosen'?btn('開放點餐','menu-form') : ''}
  ${r.status==='ordering'?btn('截止點餐','finish-orders','','danger'):''}</div>`:''}
- ${r.status==='ordering'||r.status==='closed'?`<section class="card"><h2>${r.status==='closed'?'點餐已截止':'看菜單・填點餐'}</h2><p>${e(r.shop)}</p>${r.menu?`<button class="plain" data-action="zoom-menu" aria-label="放大菜單"><img class="menu-photo" alt="店家菜單" src="${e(r.menu)}"></button>`:''}
- ${r.status==='ordering'?`<form data-form="order-form"><label>你想點什麼？<textarea name="text" maxlength="400" required>${e(orders.find(o=>o.id===myUid)?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`:''}
- <h3>點餐名單</h3>${orders.map(order=>`<p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
+ ${r.status==='ordering'||r.status==='closed'||r.status==='cancelled'?`<section class="card"><h2>${r.status==='cancelled'?'活動已取消':r.status==='closed'?'點餐已截止':'看菜單・填點餐'}</h2><p>${e(r.shop)}</p>
+ <div class="event-menu-grid">${menus.map((menu,i)=>`<button class="plain" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>`).join('')}</div>
+ ${isAdmin&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
+ ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}
+ <h3>點餐名單</h3>${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${r.type==='list'?`
  ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}</div>`:''}
  <div class="shared-filters">
  <label class="shared-category">分類<select id="shared-category-filter"><option value="">所有分類</option>${categories.map(category=>`<option value="${e(category)}"${category===categoryFilter?' selected':''}>${e(category)}</option>`).join('')}</select></label>
+ ${regions.length?`<label class="shared-category">區域<select id="shared-region-filter"><option value="">所有區域</option>${regions.map(region=>`<option value="${e(region)}"${region===regionFilter?' selected':''}>${e(region)}</option>`).join('')}</select></label>`:''}
  <div class="row" aria-label="用餐狀態">${listFilters.map(([filter,label])=>btn(label,'shared-filter',filter,eatenFilter===filter?'primary':'light')).join('')}</div>
  </div>`:canAdd?btn('＋ 提名店家','option-form','','primary'):''}
  ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||(r.type==='list'?'<p class="empty">這個篩選下沒有店家。</p>':'')}`;
@@ -207,17 +246,60 @@ async function menuImage(file) {
 function roomForm(type) {
  modal(title(type==='list'?'新增共享清單':'建立揪吃活動')+`<form data-form="create-room" data-id="${type}"><label>名稱<input name="name" maxlength="80" required></label><label>你的暱稱<input name="nick" maxlength="30" required></label>${type==='event'?'<label>日期與時間（台灣時間）<input name="when" type="datetime-local"></label>':'<label>邀請者權限<select name="mode"><option value="read">可以查看</option><option value="edit">可以一起新增或移除</option></select></label>'}<button class="primary">建立</button></form>`);
 }
+function sharedFields(option={}) {
+ const categories=[...new Set((content.options||[]).map(categoryOf).filter(Boolean))];
+ return `<label>分類<input name="category" maxlength="60" list="room-categories" value="${e(categoryOf(option))}" placeholder="選現有分類或輸入新分類"></label>
+ <datalist id="room-categories">${categories.map(name=>'<option value="'+e(name)+'"></option>').join('')}</datalist>
+ <label>區域<input name="region" maxlength="80" value="${e(regionOf(option))}" placeholder="例如 台北市中山區、日本東京新宿"></label>`;
+}
 function optionForm() {
- modal(title('加入店家')+`<form data-form="add-option"><label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label><label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
+ modal(title('加入店家')+`<form data-form="add-option"><label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
 }
 function required(value,label) {
  const clean=value?.trim();
  if(!clean)throw Error('請填'+label+'。');
  return clean;
 }
+async function clearMenuPhotos(f,db,key) {
+ const roomRef=f.doc(db,'rooms',key);
+ const snap=await f.getDocFromServer(roomRef);
+ const room=snap.data();
+ if(!room||room.type!=='event'||!['closed','cancelled'].includes(room.status))throw Error('只可清除已結束活動的菜單。');
+ if(!confirm(`清除「${room.name}」的所有菜單照片？照片無法復原，活動和點餐名單會保留。`))return false;
+ const batch=f.writeBatch(db);
+ for(const slot of menuSlots)batch.delete(f.doc(db,'rooms',key,'menus',slot));
+ if(room.menu)batch.update(roomRef,{menu:''});
+ await batch.commit();
+ return true;
+}
+async function menuManager() {
+ const ctx=await connect(),account=await google(ctx),{f,backupDb:db}=ctx;
+ const permission=await f.getDocFromServer(f.doc(db,'menuManagers',account.uid));
+ if(permission.data()?.enabled!==true){
+  modal(title('菜單空間管理')+`<p>此 Google 帳號尚未開通菜單管理。你的管理員 UID 如下。</p><input aria-label="管理員 UID" readonly value="${e(account.uid)}">`);
+  return;
+ }
+ const snap=await f.getDocsFromServer(f.query(f.collection(db,'rooms'),f.where('status','in',['closed','cancelled'])));
+ const entries=snap.docs.map(doc=>({id:doc.id,...doc.data()})).sort((a,b)=>(b.when||'').localeCompare(a.when||''));
+ modal(title('菜單空間管理')+'<p>清理已結束活動的菜單照片。活動日期與點餐名單會保留。</p>'+
+  (entries.map(room=>`<div class="card between"><div><b>${e(room.name)}</b><br><small>${e(eventDate(room.when))}</small></div>${btn('清除照片','manager-clear-menus',room.id,'danger')}</div>`).join('')||'<p>目前沒有已結束的活動。</p>'));
+}
 export async function roomAction(action,value,fields) {
+ if(action==='menu-manager'){await menuManager();return;}
+ if(action==='manager-clear-menus'){
+  const ctx=await connect();
+  await google(ctx);
+  if(await clearMenuPhotos(ctx.f,ctx.backupDb,value))notify('菜單照片已清除');
+  return;
+ }
+ if(action==='clear-room-menus'){
+  if(active!==value||member?.role!=='admin')throw Error('請重新開啟活動。');
+  const ctx=await connect();await user(ctx);
+  if(await clearMenuPhotos(ctx.f,ctx.db,value))notify('菜單照片已清除');
+  return;
+ }
  if(action==='room-back'){release();editRoom('');return;}
- if(action==='open-room'){editRoom(value);return;}
+ if(action==='open-room'){eventIndexLoaded=false;editRoom(value);return;}
  if(action==='room-retry'){await watch(value,true);return;}
  if(action==='new-room'){roomForm(value);return;}
  if(action==='shared-filter'){
@@ -229,6 +311,15 @@ export async function roomAction(action,value,fields) {
   if(!listEditor()||!option)return;
   modal(title(option.name)+`<form data-form="save-shared-review" data-id="${e(active+':'+value)}"><label>評論備註<textarea name="review" maxlength="1000">${e(review(option))}</textarea></label><button class="primary">儲存評論</button></form>`);
   return;
+ }
+ if(action==='event-info'){
+  if(roomState?.type!=='event'||member?.role!=='admin')return;
+  modal(title('編輯揪吃')+`<form data-form="save-event-info" data-id="${e(active)}"><label>活動名稱<input name="name" maxlength="80" required value="${e(roomState.name)}"></label><label>日期與時間（台灣時間）<input name="when" type="datetime-local" value="${e((roomState.when||'').replace(' ','T'))}"></label><button class="primary">儲存</button></form>`);return;
+ }
+ if(action==='edit-option'){
+  const option=content.options?.find(x=>x.id===value);
+  if(!option||!(listEditor()||(roomState?.status==='voting'&&(member?.role==='admin'||option.author===myUid))))return;
+  modal(title('編輯店家')+`<form data-form="save-option" data-id="${e(active+':'+value)}"><label>店名<input name="name" required maxlength="80" value="${e(option.name)}"></label><label>Google Maps 連結<input name="map" type="url" maxlength="2000" value="${e(option.map)}"></label>${listEditor()?sharedFields(option):`<label>備註<textarea name="note" maxlength="350">${e(option.note)}</textarea></label>`}<button class="primary">儲存</button></form>`);return;
  }
  if(action==='option-form'){optionForm();return;}
  if(action==='shared-import-form'){
@@ -245,11 +336,19 @@ export async function roomAction(action,value,fields) {
   if(!token.test(key||''))throw Error('找不到有效的邀請連結。');
   close();editRoom(key);return;
  }
+ if(action==='edit-order'){
+  if(roomState?.status!=='ordering')return;
+  const order=content.orders?.find(x=>x.id===value&&ownsOrder(x));
+  if(value&&!order)return;
+  const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
+  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}"><label>用餐人名<input name="nick" maxlength="30" required value="${e(nick)}"></label><label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
+ }
  if(action==='menu-form'){
-  modal(title('開放點餐')+`<form data-form="start-orders"><label>店名<input name="shop" maxlength="80" value="${e(content.options?.find(x=>x.id===roomState.winner)?.name||roomState.shop||'')}" required></label><label>菜單照片<input name="photo" type="file" accept="image/*"></label><button class="primary">開放點餐</button></form>`);return;
+  modal(title('開放點餐')+`<form data-form="start-orders" data-id="${e(active)}"><label>店名<input name="shop" maxlength="80" value="${e(content.options?.find(x=>x.id===roomState.winner)?.name||roomState.shop||'')}" required></label><label>菜單照片 1<input name="photo1" type="file" accept="image/*"></label><details><summary>再加菜單照片（最多 5 張）</summary>${menuSlots.slice(1).map(slot=>'<label>菜單照片 '+slot+'<input name="photo'+slot+'" type="file" accept="image/*"></label>').join('')}</details><button class="primary">開放點餐</button></form>`);return;
  }
  if(action==='zoom-menu'){
-  modal(title('菜單')+`<img alt="放大菜單" style="width:100%" src="${e(roomState.menu)}">`);return;
+  const photo=value==='legacy'?roomState?.menu:content.menus?.find(menu=>menu.id===value)?.photo;
+  if(photo)modal(title('菜單')+`<img alt="放大菜單" style="width:100%" src="${e(photo)}">`);return;
  }
  if(action==='recover'){
   modal(title('接回管理權限')+'<form data-form="claim-room"><label>管理恢復碼<input name="code" required maxlength="32"></label><label>暱稱<input name="nick" required maxlength="30"></label><button class="primary">接回</button></form>');return;
@@ -361,17 +460,40 @@ export async function roomAction(action,value,fields) {
   notify(`已匯入 ${pending.length} 筆店家。`);
   return;
  }
+ if(action==='save-event-info'||action==='cancel-event'){
+  const room=action==='save-event-info'?value:active;
+  if(room!==active||roomState?.type!=='event'||member?.role!=='admin')throw Error('請重新開啟揪吃活動。');
+  if(action==='cancel-event'){
+   if(!confirm('取消這場揪吃？活動與原有點單會保留在已結束。'))return;
+   await f.updateDoc(root(room),{status:'cancelled'});notify('活動已取消');return;
+  }
+  const name=required(fields.name,'活動名稱'),when=fields.when.replace('T',' ');
+  const batch=f.writeBatch(db);
+  batch.update(root(room),{name,when});
+  if(name!==roomState.name)batch.update(f.doc(db,'invites',room),{name});
+  await batch.commit();if(active===room)close();return;
+ }
+ if(action==='save-option'){
+  const [room,optionId]=value.split(':');
+  const option=content.options?.find(x=>x.id===optionId);
+  if(room!==active||!option||!(listEditor()||(roomState?.status==='voting'&&(member?.role==='admin'||option.author===uid))))throw Error('這家店目前無法編輯。');
+  const name=required(fields.name,'店名'),map=fields.map.trim();
+  if(map&&!mapURL(map))throw Error('請貼上 Google Maps 連結。');
+  const data=listEditor()?{name,map,category:fields.category.trim(),region:fields.region.trim()}:{name,map,note:fields.note.trim()};
+  await f.updateDoc(child('options',optionId),data);
+  if(active===room)close();notify('店家已更新');return;
+ }
  if(action==='add-option'){
   const store=stores().find(item=>item.id===fields.source);
   const name=required(fields.name||store?.name,'店名');
   const map=fields.map||store?.map||'';
   if(map&&!mapURL(map))throw Error('請貼上 Google Maps 連結。');
   const option={name,map,note:fields.note.trim(),author:uid};
-  if(roomState?.type==='list')option.recommender=member.nick;
+  if(roomState?.type==='list')Object.assign(option,{recommender:member.nick,category:fields.category.trim(),region:fields.region.trim()});
   await f.setDoc(child('options',id()),option);close();return;
  }
  if(action==='remove-option'){
-  if(confirm('從共享清單移除這家店？'))await f.deleteDoc(child('options',value));
+  if(confirm(roomState?.type==='event'?'移除這家候選店？原本投這家的成員可以重新投票。':'從共同清單移除這家店？'))await f.deleteDoc(child('options',value));
   return;
  }
  if(action==='vote'){await f.setDoc(child('votes',uid),{option:value});notify('已投票');return;}
@@ -382,15 +504,36 @@ export async function roomAction(action,value,fields) {
   await f.updateDoc(root(active),{status:'chosen',winner:chosen});return;
  }
  if(action==='start-orders'){
-  const key=active,shop=required(fields.shop,'店名');
-  const menu=await menuImage(fields.photo);
-  await f.updateDoc(root(key),{status:'ordering',shop,menu});close();return;
+  const key=value,shop=required(fields.shop,'店名');
+  if(key!==active||roomState?.type!=='event'||member?.role!=='admin'||!['voting','chosen'].includes(roomState.status))throw Error('請重新開啟揪吃活動。');
+  const photos=[];
+  for(const slot of menuSlots){
+   const photo=await menuImage(fields['photo'+slot]);
+   if(photo)photos.push({slot,photo});
+  }
+  if(active!==key)throw Error('活動已切換，請重新開放點餐。');
+  const batch=f.writeBatch(db);
+  batch.update(root(key),{status:'ordering',shop});
+  for(const {slot,photo} of photos)batch.set(f.doc(db,'rooms',key,'menus',slot),{photo});
+  await batch.commit();if(active===key)close();return;
  }
  if(action==='finish-orders'){
   if(confirm('截止點餐？'))await f.updateDoc(root(active),{status:'closed'});
   return;
  }
- if(action==='order-form'){
-  await f.setDoc(child('orders',uid),{nick:member.nick,text:required(fields.text,'點餐內容')});notify('已儲存點單');return;
+ if(action==='order-form'||action==='delete-order'){
+  const [room,orderId]=action==='order-form'?value.split(':'):[active,value];
+  if(room!==active||roomState?.status!=='ordering')throw Error('活動已切換或點餐已截止。');
+  const order=content.orders?.find(x=>x.id===orderId&&ownsOrder(x));
+  if(orderId&&!order)throw Error('找不到你可以編輯的點單。');
+  const ref=child('orders',orderId||id());
+  if(action==='delete-order'){
+   if(confirm('移除這筆點單？'))await f.deleteDoc(ref);
+   return;
+  }
+  const data={nick:required(fields.nick,'用餐人名'),text:required(fields.text,'點餐內容')};
+  if(!order||order.author)data.author=uid;
+  await f.setDoc(ref,data);
+  if(active===room)close();notify('已儲存點單');return;
  }
 }

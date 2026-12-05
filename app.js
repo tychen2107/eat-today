@@ -53,7 +53,7 @@ function themesUI() {
  return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="${name}.webp">${label}</button>`).join('')}</div>`;
 }
 function settings() {
- modal(title('設定')+`<h3>外觀風格</h3>${themesUI()}<div class="card"><h3>私人清單備份</h3><div class="row">${btn('匯出 JSON','export')}<label class="light">匯入 JSON<input hidden type="file" data-import accept=".json,application/json"></label></div></div><div class="card"><h3>Google 備份</h3><p class="sub">${configured?'手動備份與還原。':'Firebase 設定完成後即可使用。'}</p><div class="row">${btn('備份到 Google','backup')}${btn('從 Google 還原','restore')}</div>${data.backedUp?'<p>上次備份 '+e(data.backedUp)+'</p>':''}</div>`);
+ modal(title('設定')+`<h3>外觀風格</h3>${themesUI()}<div class="card"><h3>私人清單備份</h3><div class="row">${btn('匯出 JSON','export')}<label class="light">匯入 JSON<input hidden type="file" data-import accept=".json,application/json"></label></div></div><div class="card"><h3>Google 備份</h3><p class="sub">${configured?'手動備份與還原。':'Firebase 設定完成後即可使用。'}</p><div class="row">${btn('備份到 Google','backup')}${btn('從 Google 還原','restore')}</div>${data.backedUp?'<p>上次備份 '+e(data.backedUp)+'</p>':''}<div class="row">${btn('菜單空間管理','menu-manager')}</div></div>`);
 }
 function chips(items,selected,action,extra='') {
  return `<div class="chips ${extra||'scroll'}">${items.map(item=>btn(item,action,item,'chip '+(selected===item?'on':''))).join('')}</div>`;
@@ -111,10 +111,10 @@ function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',not
 }
 function detail(store) {
  const logs = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(title(store.name)+`<p>${storeTags(store)}</p><p>${e(store.note)}</p>${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div><p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
+ modal(title(store.name)+`<p>${storeTags(store)}</p><p>${e(store.note)}</p>${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
 }
 function logForm(store,log) {
- modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
+ modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
 }
 export function render() {
  if(!themes[data.theme])data.theme='bento';
@@ -134,7 +134,7 @@ function merge(incoming) {
  const fields=(item,keys)=>item && keys.every(field=>known(item[field]));
  if(!incoming || !Array.isArray(incoming.stores)||!Array.isArray(incoming.history)||!textArray(incoming.categories)
     || !incoming.stores.every(item=>fields(item,['id','name','map','price','minutes','note']) && textArray(item.meals) && textArray(item.categories))
-    || !incoming.history.every(item=>fields(item,['id','store','date','dish','rating','note']))) throw Error('這個檔案不是有效的備份。');
+    || !incoming.history.every(item=>fields(item,['id','store','date','dish','rating','note']) && (item.companions===undefined || (known(item.companions) && item.companions.length<=100)))) throw Error('這個檔案不是有效的備份。');
  if(!confirm(`匯入 ${incoming.stores.length} 家店、${incoming.history.length} 筆用餐紀錄？這台裝置已有的紀錄會保留。`))return;
  const combine=(left,right)=>[...new Map([...left,...right].map(x=>[x.id,x])).values()];
  save({...data,stores:combine(incoming.stores,data.stores),history:combine(incoming.history,data.history),categories:[...new Set([...data.categories,...incoming.categories])]});
