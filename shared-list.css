@@ -1,0 +1,29 @@
+.shared-tools { margin: 12px 0; }
+.shared-filters {
+  display: grid;
+  gap: 10px;
+  margin: 16px 0 12px;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--edge);
+}
+.shared-category {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+}
+.shared-category select { border-radius: 18px; border-color: var(--line); }
+.shared-card .shared-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: start;
+  gap: 7px;
+}
+.shared-heading h3 { margin: 0; }
+.shared-heading .tag { white-space: nowrap; margin: 0; }
+.shared-heading .shared-map { padding: 3px 2px; white-space: nowrap; font-size: .85rem; }
+.shared-meta { display: flex; flex-wrap: wrap; gap: 5px 12px; align-items: center; margin: 7px 0 0; }
+.shared-card > p { margin: 8px 0 0; }
+.shared-card .shared-actions { margin-top: 11px; gap: 6px; }
+.shared-actions button { padding: 6px 9px; font-size: .86rem; }
+.shared-actions .danger { margin-inline-start: auto; }
