@@ -1,0 +1,15 @@
+const CACHE='eat-today-1.0.1';
+const assets=['./','./index.html','./style.css','./app.js','./cloud.js','./firebase-config.js','./manifest.webmanifest',
+ ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./art/'+x+'.webp'),'./art/icon-192.png','./art/icon-512.png'];
+self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
+self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
+self.addEventListener('fetch',event=>{
+ const url=new URL(event.request.url);
+ if(event.request.method!=='GET'||url.origin!==location.origin||!url.href.startsWith(self.registration.scope))return;
+ event.respondWith(fetch(event.request).catch(async()=>{
+  const cache=await caches.open(CACHE);
+  return (await cache.match(event.request,{ignoreSearch:true})) ||
+    (event.request.mode==='navigate' ? await cache.match('./index.html') : null) ||
+    new Response('',{status:503});
+ }));
+});
