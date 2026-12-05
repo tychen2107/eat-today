@@ -9,17 +9,17 @@
   "theme_color": "#faf5e9",
   "icons": [
     {
-      "src": "icon-food-192.png",
+      "src": "icon-food-large-192.png",
       "sizes": "192x192",
       "type": "image/png"
     },
     {
-      "src": "icon-food-512.png",
+      "src": "icon-food-large-512.png",
       "sizes": "512x512",
       "type": "image/png"
     },
     {
-      "src": "icon-food-maskable-512.png",
+      "src": "icon-food-full-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

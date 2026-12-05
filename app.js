@@ -1,4 +1,4 @@
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.19';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.21';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -148,31 +148,39 @@ function pick(pool=eligible()) {
 function resetDraw() {
  drawSequence++;drawing=false;result='';tried=false;
 }
+export async function playDrawReel(pool,reel) {
+ if(!reel||window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ let frame=0;
+ const show=()=>{reel.textContent=pool[frame++%pool.length].name;};
+ show();
+ const ticker=setInterval(show,105);
+ await new Promise(resolve=>setTimeout(resolve,1600));
+ clearInterval(ticker);
+}
 async function animatePick() {
  if(drawing)return;
  const pool=eligible();
- if(!pool.length||window.matchMedia('(prefers-reduced-motion: reduce)').matches){pick(pool);render();return;}
+ if(!pool.length){pick(pool);render();return;}
  const sequence=++drawSequence;
  drawing=true;render();
  document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});
- let frame=0;
- const ticker=setInterval(()=>{
-  if(sequence!==drawSequence)return;
-  const reel=document.querySelector('#draw-reel');
-  if(reel)reel.textContent=pool[frame++%pool.length].name;
- },105);
- await new Promise(resolve=>setTimeout(resolve,1600));
- clearInterval(ticker);
+ await playDrawReel(pool,document.querySelector('#draw-reel'));
  if(sequence!==drawSequence)return;
  drawing=false;pick(pool);
- if(page==='home'){render();document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});}
+ if(page==='home'){
+  render();
+  document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});
+ }
 }
 function storeTags(store) {
  return [...new Set([...store.meals,...store.categories])].map(tag=>`<span class="tag">${e(tag)}</span>`).join('');
 }
 function home() {
  const selected = data.stores.find(store=>store.id===result);
- return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing?'disabled':''}><img src="button.webp" alt="幫我決定"></button><div>${btn('抽選條件','filters','','plain')}</div></div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
+ const count=eligible().length;
+ const restricted=Object.values(filter).some(Boolean);
+ return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing||!count?'disabled':''}><img src="button.webp" alt="幫我決定"></button><p class="sub draw-count" aria-live="polite">符合條件 ${count} 家</p>
+ <div>${btn('抽選條件','filters','','plain')}${!count&&restricted?btn('清除條件','reset-draw-conditions'):''}${!data.stores.length?btn('＋ 加店','store'):''}</div></div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
 }
 function drawResult(store) {
  const latest = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
@@ -286,6 +294,7 @@ const actions = {
  theme(value){if(themes[value])save({...data,theme:value});render();settings();},
  meal(value){resetDraw();filter.meal=value==='全部'?'':value;render();},
  pick:animatePick,
+ 'reset-draw-conditions'(){resetDraw();filter={};render();},
  category(value){category=value==='全部'?'':value;render();},
  'personal-categories':personalCategories,
  'personal-rename-category'(value){modal(title('修改分類名稱')+`<form data-form="rename-personal-category" data-id="${e(value)}"><label>分類名稱<input name="name" maxlength="60" value="${e(value)}" required></label><button class="primary">儲存</button></form>`);},

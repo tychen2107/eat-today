@@ -1,16 +1,16 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, refreshRooms, stores, title} from './app.js?v=1.0.19';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.21';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
 let setup, subscriptions = [], active = '', roomState, member, inviteInfo, loadError, myUid;
 const children = ['options','votes','orders','menus'];
-let content = {}, eventIndexLoaded=false, editingMenus=false;
+let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=false, lastSharedDraw='';
 
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.19',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.21',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -87,7 +87,7 @@ function release() {
  subscriptions.forEach(stop=>stop());
  subscriptions=[];
  eatenFilter='all';categoryFilter='';cityFilter='';districtFilter='';
- editingMenus=false;
+ editingMenus=false;sharedDrawBusy=false;lastSharedDraw='';
  active='';roomState=null;member=null;inviteInfo=null;loadError='';content={};
 }
 async function watch(key,force=false) {
@@ -198,6 +198,45 @@ function listMatches(option,filter) {
  if(filter==='yes'||filter==='no')return eaten(option)===(filter==='yes');
  return true;
 }
+function filteredSharedOptions(options) {
+ return options.filter(option=>{
+  const [city,district]=regionParts(option);
+  return listMatches(option,eatenFilter)&&(!categoryFilter||categoryOf(option)===categoryFilter)
+   &&(!cityFilter||city===cityFilter)&&(!districtFilter||district===districtFilter);
+ });
+}
+function orderSummary(room,orders) {
+ const header=[room.name,room.shop,room.when?'日期 '+room.when:'','點餐名單（'+orders.length+' 筆）'].filter(Boolean);
+ return [...header,'',...orders.map((order,index)=>`${index+1}. ${order.nick}：${order.text}`)].join('\n');
+}
+async function copyOrders() {
+ const orders=content.orders||[];
+ if(roomState?.type!=='event'||!orders.length)return;
+ const text=orderSummary(roomState,orders);
+ try{await navigator.clipboard.writeText(text);notify('已複製點餐名單');}
+ catch{
+  modal(title('複製點餐名單')+`<textarea id="order-copy-text" readonly aria-label="點餐名單">${e(text)}</textarea>`);
+  const field=document.getElementById('order-copy-text');field?.focus();field?.select();
+ }
+}
+async function drawShared(key) {
+ if(active!==key||roomState?.type!=='list'||sharedDrawBusy)return;
+ const pool=filteredSharedOptions(content.options||[]).filter(option=>option.disposition!=='archive');
+ if(!pool.length){notify('目前沒有符合條件的店家');return;}
+ const alternatives=pool.filter(option=>option.id!==lastSharedDraw);
+ const choices=alternatives.length?alternatives:pool;
+ const winner=choices[Math.floor(Math.random()*choices.length)];
+ sharedDrawBusy=true;
+ modal(title('共同清單抽選')+'<div class="center draw-reel" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></div>');
+ const reel=document.getElementById('draw-reel');
+ try{
+  await playDrawReel(pool,reel);
+  if(active!==key||!reel||document.getElementById('draw-reel')!==reel||!reel.closest('dialog')?.open)return;
+  lastSharedDraw=winner.id;
+  modal(title('共同清單抽選')+`<h3>${e(winner.name)}</h3>${regionLabel(winner)?'<p>'+e(regionLabel(winner))+'</p>':''}
+  <div class="row">${maps(winner)}${btn('再抽一次','draw-shared',key,'primary')}</div>`);
+ }finally{sharedDrawBusy=false;}
+}
 function optionCard(option, votes, status, isAdmin, type) {
  const shared=type==='list';
  const archived=shared&&option.disposition==='archive';
@@ -253,11 +292,7 @@ export function roomsView(type,key) {
  if(r.type==='list'&&cityFilter&&!cities.includes(cityFilter))cityFilter='';
  const districts=uniqueSorted(locations.filter(([city])=>!cityFilter||city===cityFilter).map(([,district])=>district));
  if(r.type==='list'&&districtFilter&&!districts.includes(districtFilter))districtFilter='';
- const visible=r.type==='list'?options.filter(option=>{
-  const [city,district]=regionParts(option);
-  return listMatches(option,eatenFilter)&&(!categoryFilter||categoryOf(option)===categoryFilter)
-   &&(!cityFilter||city===cityFilter)&&(!districtFilter||district===districtFilter);
- }):options;
+ const visible=r.type==='list'?filteredSharedOptions(options):options;
  const canEditMenus=isAdmin&&['ordering','closed','cancelled'].includes(r.status);
  const menus=[...(r.menu?[{id:'legacy',photo:r.menu}]:[]),...(content.menus||[])];
  const picked=options.find(option=>option.id===r.winner);
@@ -276,7 +311,7 @@ export function roomsView(type,key) {
  ${r.type==='event'&&r.shop?btn('複製開新團','copy-event-form',key):''}
  ${canEditMenus&&editingMenus&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
  ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}</div>
- <h3>點餐名單</h3>${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
+ <div class="menu-section-heading"><h3>點餐名單</h3>${orders.length?btn('複製點餐名單','copy-orders'):''}</div>${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${r.type==='list'?`
  ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}${btn('管理分類','manage-categories',key)}</div>`:''}
  <div class="shared-filters">
@@ -286,6 +321,7 @@ export function roomsView(type,key) {
  <select id="shared-district-filter" aria-label="行政區"><option value="">所有行政區</option>${districts.map(district=>`<option value="${e(district)}"${district===districtFilter?' selected':''}>${e(district)}</option>`).join('')}</select>
  </div>`:''}
  <div class="row" aria-label="用餐狀態">${listFilters.map(([filter,label])=>btn(label,'shared-filter',filter,eatenFilter===filter?'primary':'light')).join('')}</div>
+ ${eatenFilter==='archive'?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${visible.length} 家</span>${visible.length?btn('從這些店抽','draw-shared',key,'primary'):(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}</div>`}
  </div>`:canAdd?btn('＋ 提名店家','option-form','','primary'):''}
  ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||(r.type==='list'?'<p class="empty">這個篩選下沒有店家。</p>':'')}`;
 }
@@ -445,6 +481,11 @@ export async function roomAction(action,value,fields) {
   if(member?.role!=='admin'||!['ordering','closed'].includes(roomState?.status))return;
   const actionTitle=value?'換菜單照片':'新增菜單照片';
   modal(title(actionTitle)+`<form data-form="save-menu-photo" data-id="${e(active+':'+value)}"><label>菜單照片<input name="photo" type="file" accept="image/*" required></label><button class="primary">儲存</button></form>`);return;
+ }
+ if(action==='copy-orders'){await copyOrders();return;}
+ if(action==='draw-shared'){await drawShared(value);return;}
+ if(action==='reset-shared-conditions'){
+  categoryFilter='';cityFilter='';districtFilter='';eatenFilter='all';refreshRooms();return;
  }
  if(action==='manage-categories'){
   if(active===value&&listEditor())categoryManager(value);

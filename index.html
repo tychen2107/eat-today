@@ -1,7 +1,7 @@
-<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fbf6e9"><title>今天吃什麼</title><link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icon-food-192.png"><link rel="apple-touch-icon" href="icon-food-192.png"><link rel="stylesheet" href="style.css"></head><body>
+<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#fbf6e9"><title>今天吃什麼</title><link rel="manifest" href="manifest.webmanifest?v=1.0.21"><link rel="icon" href="icon-food-large-192.png"><link rel="apple-touch-icon" href="icon-food-large-192.png"><link rel="stylesheet" href="style.css"></head><body>
 <div class="app"><header><div class="brand"><img src="title.webp" alt="今天吃什麼"></div><button class="gear" data-action="settings" aria-label="設定">⚙</button></header><main id="view"><p class="empty" role="status">載入中…</p></main><nav id="nav" aria-label="主要導覽"></nav></div>
 <dialog id="dialog"><div id="dialog-body"></div></dialog><div id="notice" role="status"></div><script type="module">
-import('./app.js?v=1.0.19').catch(error=>{
+import('./app.js?v=1.0.21').catch(error=>{
  console.error(error);
  const view=document.querySelector('#view');
  const message=document.createElement('p');

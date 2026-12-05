@@ -54,3 +54,6 @@
 .store-checks .row:not(:empty) { margin-bottom: 6px; }
 .draw-reel #draw-reel { min-height: 1.5em; margin-top: 6px; font-size: 1.2rem; font-weight: bold; color: var(--accent); overflow: hidden; animation: reel-tick .21s ease-out infinite; }
 @keyframes reel-tick { from { transform: translateY(-5px); opacity: .55; } to { transform: translateY(0); opacity: 1; } }
+.draw-count { margin: 7px 0; }
+.shared-draw-controls { justify-content: space-between; }
+#order-copy-text { min-height: 12em; }
