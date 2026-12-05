@@ -1,4 +1,4 @@
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.25';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.26';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -7,10 +7,11 @@ const themes = {
 };
 const meals = ['早餐','早午餐','午餐','晚餐','下午茶','飲料','宵夜'];
 const key = 'eat-today-1';
-const defaults = {stores:[], history:[], categories:[], theme:'bento'};
+const defaults = {stores:[], history:[], categories:[], theme:'banquet'};
 let data;
 try { data = {...defaults,...JSON.parse(localStorage.getItem(key))}; }
 catch { data = {...defaults}; }
+if(data.theme==='bento'&&!data.themeChosen)data.theme=defaults.theme;
 let page = 'home', filter = {}, result = '', tried = false, category = '', search = '', shared = false;
 let personalCity='',personalDistrict='',drawing=false,drawSequence=0;
 const view = document.querySelector('#view');
@@ -118,8 +119,9 @@ export function mapURL(value) {
  return '';
 }
 export const maps = (store)=>`<a class="plain" href="${e(mapURL(store.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(store.name))}" target="_blank" rel="noopener noreferrer">在 Google Maps 開啟</a>`;
+const themeImage=theme=>theme+'.webp'+(theme==='banquet'?'?v=1.0.26':'');
 function themesUI() {
- return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="${name}.webp">${label}</button>`).join('')}</div>`;
+ return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="${themeImage(name)}">${label}</button>`).join('')}</div>`;
 }
 function settings() {
  modal(title('設定')+`<h3>外觀風格</h3>${themesUI()}<div class="card"><h3>私人清單備份</h3><div class="row">${btn('匯出 JSON','export')}<label class="light">匯入 JSON<input hidden type="file" data-import accept=".json,application/json"></label></div></div><div class="card"><h3>Google 備份</h3><p class="sub">${configured?'手動備份與還原。':'Firebase 設定完成後即可使用。'}</p><div class="row">${btn('備份到 Google','backup')}${btn('從 Google 還原','restore')}</div>${data.backedUp?'<p>上次備份 '+e(data.backedUp)+'</p>':''}<div class="row">${btn('菜單空間管理','menu-manager')}</div></div>`);
@@ -179,7 +181,7 @@ function home() {
  const selected = data.stores.find(store=>store.id===result);
  const count=eligible().length;
  const restricted=Object.values(filter).some(Boolean);
- return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing||!count?'disabled':''}><img src="button.webp" alt="幫我決定"></button><p class="sub draw-count" aria-live="polite">符合條件 ${count} 家</p>
+ return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${themeImage(data.theme)}" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing||!count?'disabled':''}><img src="button.webp" alt="幫我決定"></button><p class="sub draw-count" aria-live="polite">符合條件 ${count} 家</p>
  <div>${btn('抽選條件','filters','','plain')}${!count&&restricted?btn('清除條件','reset-draw-conditions'):''}${!data.stores.length?btn('＋ 加店','store'):''}</div></div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
 }
 function drawResult(store) {
@@ -252,7 +254,7 @@ function logForm(store,log) {
  modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
 }
 export function render() {
- if(!themes[data.theme])data.theme='bento';
+ if(!themes[data.theme])data.theme=defaults.theme;
  const [,accent,wash]=themes[data.theme];
  document.documentElement.style.setProperty('--accent',accent);
  document.documentElement.style.setProperty('--line',accent);
@@ -291,7 +293,7 @@ const actions = {
  nav(value){navigate({page:value,room:'',shared});},
  'list-mode'(value){navigate({page:'list',room:'',shared:value==='shared'});},
  settings, close, 'app-back':back, filters,
- theme(value){if(themes[value])save({...data,theme:value});render();settings();},
+ theme(value){if(themes[value])save({...data,theme:value,themeChosen:true});render();settings();},
  meal(value){resetDraw();filter.meal=value==='全部'?'':value;render();},
  pick:animatePick,
  'reset-draw-conditions'(){resetDraw();filter={};render();},

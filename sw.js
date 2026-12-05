@@ -1,6 +1,6 @@
-const CACHE='eat-today-1.0.25';
-const assets=['./','./index.html','./style.css','./app.js?v=1.0.25','./cloud.js?v=1.0.25','./shared-list.css?v=1.0.25','./firebase-config.js','./manifest.webmanifest?v=1.0.25',
- ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./'+x+'.webp'),'./icon-food-large-192.png','./icon-food-large-512.png','./icon-food-full-maskable-512.png','./eat-today-favicon-48.png'];
+const CACHE='eat-today-1.0.26';
+const assets=['./','./index.html','./style.css','./app.js?v=1.0.26','./cloud.js?v=1.0.26','./shared-list.css?v=1.0.26','./firebase-config.js','./manifest.webmanifest?v=1.0.26',
+ ...['bento','dessert','snack','bar','title','button'].map(x=>'./'+x+'.webp'),'./banquet.webp?v=1.0.26','./icon-food-large-192.png','./icon-food-large-512.png','./icon-food-full-maskable-512.png','./eat-today-favicon-48.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
