@@ -50,7 +50,7 @@ export function mapURL(value) {
 }
 export const maps = (store)=>`<a class="plain" href="${e(mapURL(store.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(store.name))}" target="_blank" rel="noopener noreferrer">在 Google Maps 開啟</a>`;
 function themesUI() {
- return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="art/${name}.webp">${label}</button>`).join('')}</div>`;
+ return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="${name}.webp">${label}</button>`).join('')}</div>`;
 }
 function settings() {
  modal(title('設定')+`<h3>外觀風格</h3>${themesUI()}<div class="card"><h3>私人清單備份</h3><div class="row">${btn('匯出 JSON','export')}<label class="light">匯入 JSON<input hidden type="file" data-import accept=".json,application/json"></label></div></div><div class="card"><h3>Google 備份</h3><p class="sub">${configured?'手動備份與還原。':'Firebase 設定完成後即可使用。'}</p><div class="row">${btn('備份到 Google','backup')}${btn('從 Google 還原','restore')}</div>${data.backedUp?'<p>上次備份 '+e(data.backedUp)+'</p>':''}</div>`);
@@ -79,7 +79,7 @@ function storeTags(store) {
 }
 function home() {
  const selected = data.stores.find(store=>store.id===result);
- return `${chips(meals,filter.meal,'meal','meal-chips')}<div class="center"><img class="hero" src="art/${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick"><img src="art/button.webp" alt="幫我決定"></button><div>${btn('抽選條件','filters','','plain')}</div></div>${selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
+ return `${chips(meals,filter.meal,'meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick"><img src="button.webp" alt="幫我決定"></button><div>${btn('抽選條件','filters','','plain')}</div></div>${selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
 }
 function drawResult(store) {
  const latest = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date))[0];

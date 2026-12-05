@@ -1,6 +1,6 @@
-const CACHE='eat-today-1.0.1';
+const CACHE='eat-today-1.0.3';
 const assets=['./','./index.html','./style.css','./app.js','./cloud.js','./firebase-config.js','./manifest.webmanifest',
- ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./art/'+x+'.webp'),'./art/icon-192.png','./art/icon-512.png'];
+ ...['bento','dessert','snack','banquet','bar','title','button'].map(x=>'./'+x+'.webp'),'./icon-192.png','./icon-512.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
