@@ -49,3 +49,8 @@
 .menu-gallery img { display: block; width: 100%; height: auto; }
 .menu-gallery figcaption { text-align: center; padding: 6px; font-size: .85rem; }
 .menu-pager { justify-content: space-between; margin-top: 8px; }
+.personal-region-filter { margin: 8px 0; }
+.store-checks { min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--edge); border-radius: 12px; }
+.store-checks .row:not(:empty) { margin-bottom: 6px; }
+.draw-reel #draw-reel { min-height: 1.5em; margin-top: 6px; font-size: 1.2rem; font-weight: bold; color: var(--accent); overflow: hidden; animation: reel-tick .21s ease-out infinite; }
+@keyframes reel-tick { from { transform: translateY(-5px); opacity: .55; } to { transform: translateY(0); opacity: 1; } }

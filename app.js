@@ -1,4 +1,4 @@
-import {cloud, configured, roomsView, roomAction} from './cloud.js';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -12,6 +12,7 @@ let data;
 try { data = {...defaults,...JSON.parse(localStorage.getItem(key))}; }
 catch { data = {...defaults}; }
 let page = 'home', filter = {}, result = '', tried = false, category = '', search = '', shared = false;
+let personalCity='',personalDistrict='',drawing=false,drawSequence=0;
 const view = document.querySelector('#view');
 const dialog = document.querySelector('#dialog');
 const body = document.querySelector('#dialog-body');
@@ -31,11 +32,79 @@ export function e(value='') {
 export const id = ()=>crypto.randomUUID().replaceAll('-','');
 const today = ()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date());
 export const btn = (text,action,value='',style='light')=>`<button type="button" class="${style}" data-action="${action}" data-value="${e(value)}">${e(text)}</button>`;
-export const title = (value)=>`<div class="between"><h2>${e(value)}</h2>${btn('關閉','close','','plain')}</div>`;
-export function modal(html) { body.innerHTML=html; if(!dialog.open)dialog.showModal(); }
-export function close() { dialog.close(); }
+const backTrail=[];
+const backMarker=String(Date.now())+'-'+Math.random();
+let clearingBackMarker=false;
+function syncBackMarker() {
+ if(clearingBackMarker)return;
+ const hasMarker=history.state?.eatTodayBack===backMarker;
+ if(backTrail.length&&!hasMarker)history.pushState({eatTodayBack:backMarker},'',location.href);
+ else if(!backTrail.length&&hasMarker){clearingBackMarker=true;history.back();}
+}
+function remember() {
+ backTrail.push({page,room,shared,scroll:window.scrollY,nodes:dialog.open?[...body.childNodes]:null});
+ syncBackMarker();
+}
+function goBack() {
+ const previous=backTrail.pop();
+ if(!previous)return false;
+ ({page,room,shared}=previous);
+ if(previous.nodes){
+  body.replaceChildren(...previous.nodes);
+  if(!dialog.open)dialog.showModal();
+ }else if(dialog.open)dialog.close();
+ render();
+ window.scrollTo(0,previous.scroll);
+ return true;
+}
+function back() {
+ if(!goBack()&&dialog.open)dialog.close();
+ syncBackMarker();
+}
+window.addEventListener('popstate',()=>{
+ if(clearingBackMarker)clearingBackMarker=false;
+ else if(history.state?.eatTodayBack!==backMarker)goBack();
+ syncBackMarker();
+});
+dialog.addEventListener('cancel',event=>{event.preventDefault();back();});
+export const title = value=>`<div class="between"><h2>${e(value)}</h2>${btn('上一頁','app-back','','plain')}</div>`;
+export function modal(html) {
+ const next=document.createElement('template');
+ next.innerHTML=html;
+ const signature=root=>[root.querySelector('h2')?.textContent,root.querySelector('[data-form]')?.dataset.form,root.querySelector('[data-form]')?.dataset.id].join('|');
+ if(!dialog.open||signature(body)!==signature(next.content))remember();
+ body.replaceChildren(next.content);
+ if(!dialog.open)dialog.showModal();
+}
+export function close() {
+ if(!dialog.open)return;
+ dialog.close();
+ while(backTrail.length){
+  if(!backTrail.pop().nodes)break;
+ }
+ syncBackMarker();
+}
+function navigate(next) {
+ if(page===next.page&&room===next.room&&shared===next.shared)return;
+ remember();
+ ({page,room,shared}=next);
+ render();
+ window.scrollTo(0,0);
+}
 export const stores = ()=>data.stores;
-export function editRoom(value) { room=value; render(); }
+export function editRoom(value) {
+ if(value){navigate({page,room:value,shared});return;}
+ const previousRoom=room;
+ room='';
+ // When leaving or deleting a room, drop entries which could reopen it.
+ for(let i=backTrail.length-1;i>=0;i--)if(backTrail[i].room===previousRoom)backTrail.splice(i,1);
+ if(backTrail.at(-1)?.page===page&&!backTrail.at(-1).room&&backTrail.at(-1).shared===shared)backTrail.pop();
+ render();syncBackMarker();
+}
+export function backFromRoom() {
+ if(backTrail.length)back();
+ else editRoom('');
+}
 function save(next=data) {
  localStorage.setItem(key,JSON.stringify(next));
  data=next;
@@ -61,9 +130,11 @@ function chips(items,selected,action,extra='') {
 function eligible() {
  return data.stores.filter(store=>{
   const min = Date.now()-Number(filter.days||0)*86400000;
-  return (!filter.meal || store.meals.includes(filter.meal))
+  const [city,district]=regionParts(store);
+  return (!filter.category||store.categories.includes(filter.category))
+    && (!filter.city||city===filter.city)&&(!filter.district||district===filter.district)
+    && (!filter.meal || store.meals.includes(filter.meal))
     && (!filter.budget || (store.price!=='' && Number(store.price)<=Number(filter.budget)))
-    && (!filter.minutes || (store.minutes!=='' && Number(store.minutes)<=Number(filter.minutes)))
     && (!filter.mood || [store.name,store.note,...store.categories].some(value=>value.toLowerCase().includes(filter.mood.toLowerCase())))
     && (!filter.days || !data.history.some(entry=>entry.store===store.id && Date.parse(entry.date+'T12:00:00+08:00')>=min));
  });
@@ -74,44 +145,100 @@ function pick(pool=eligible()) {
  const options = alternatives.length?alternatives:pool;
  result=options.length?options[Math.floor(Math.random()*options.length)].id:'';
 }
+function resetDraw() {
+ drawSequence++;drawing=false;result='';tried=false;
+}
+async function animatePick() {
+ if(drawing)return;
+ const pool=eligible();
+ if(!pool.length||window.matchMedia('(prefers-reduced-motion: reduce)').matches){pick(pool);render();return;}
+ const sequence=++drawSequence;
+ drawing=true;render();
+ document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});
+ let frame=0;
+ const ticker=setInterval(()=>{
+  if(sequence!==drawSequence)return;
+  const reel=document.querySelector('#draw-reel');
+  if(reel)reel.textContent=pool[frame++%pool.length].name;
+ },105);
+ await new Promise(resolve=>setTimeout(resolve,1600));
+ clearInterval(ticker);
+ if(sequence!==drawSequence)return;
+ drawing=false;pick(pool);
+ if(page==='home'){render();document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});}
+}
 function storeTags(store) {
  return [...new Set([...store.meals,...store.categories])].map(tag=>`<span class="tag">${e(tag)}</span>`).join('');
 }
 function home() {
  const selected = data.stores.find(store=>store.id===result);
- return `${chips(meals,filter.meal,'meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick"><img src="button.webp" alt="幫我決定"></button><div>${btn('抽選條件','filters','','plain')}</div></div>${selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
+ return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${data.theme}.webp" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing?'disabled':''}><img src="button.webp" alt="幫我決定"></button><div>${btn('抽選條件','filters','','plain')}</div></div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
 }
 function drawResult(store) {
  const latest = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
  return `<section class="card" id="draw-result"><h2>${e(store.name)}</h2>${latest?`<p>上次吃 ${e(latest.dish||'未填餐點')}${latest.rating?' · '+e(latest.rating)+' ★':''}</p>`:''}${store.note?`<p>${e(store.note)}</p>`:''}<div class="row">${btn('今天吃這家','meal-log',store.id,'primary')}${btn('再抽一次','pick')}${maps(store)}</div></section>`;
 }
+const uniqueSorted=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+const selectOptions=(values,current)=>values.map(value=>`<option value="${e(value)}"${value===current?' selected':''}>${e(value)}</option>`).join('');
+const drawDistrictOptions=(city,current)=>'<option value="">所有行政區</option>'+selectOptions(uniqueSorted(data.stores.map(regionParts).filter(([name])=>!city||city===name).map(([,district])=>district)),current);
 function filters() {
- modal(title('抽選條件')+`<form data-form="filters"><div class="split"><label>預算上限（元）<input name="budget" type="number" min="1" value="${e(filter.budget)}"></label><label>步行時間上限（分鐘）<input name="minutes" type="number" min="1" value="${e(filter.minutes)}"></label></div><label>想吃的口味或分類<input name="mood" value="${e(filter.mood)}" placeholder="例如 熱湯"></label><label>避開最近幾天吃過的店<input name="days" type="number" min="1" max="365" value="${e(filter.days)}"></label><button class="primary">套用</button></form>`);
+ const cities=uniqueSorted(data.stores.map(store=>regionParts(store)[0]));
+ modal(title('抽選條件')+`<form data-form="filters">
+ <label>分類<select name="category"><option value="">所有分類</option>${selectOptions(data.categories,filter.category)}</select></label>
+ <div class="shared-region-line">
+ <label>縣市／城市<select name="city"><option value="">所有城市</option>${selectOptions(cities,filter.city)}</select></label>
+ <label>行政區<select name="district">${drawDistrictOptions(filter.city,filter.district)}</select></label>
+ </div>
+ <label>預算上限（元）<input name="budget" type="number" min="1" value="${e(filter.budget)}"></label>
+ <label>關鍵字<input name="mood" value="${e(filter.mood)}" placeholder="例如 熱湯"></label>
+ <label>避開最近幾天吃過的店<input name="days" type="number" min="1" max="365" value="${e(filter.days)}"></label><button class="primary">套用</button></form>`);
+}
+function personalRegionFilters() {
+ const locations=data.stores.map(regionParts);
+ const unique=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
+ const cities=unique(locations.map(([city])=>city));
+ if(personalCity&&!cities.includes(personalCity))personalCity='';
+ const districts=unique(locations.filter(([city])=>!personalCity||city===personalCity).map(([,district])=>district));
+ if(personalDistrict&&!districts.includes(personalDistrict))personalDistrict='';
+ if(!cities.length&&!districts.length)return '';
+ const choices=(values,current)=>values.map(value=>`<option value="${e(value)}"${value===current?' selected':''}>${e(value)}</option>`).join('');
+ return `<div class="shared-region-line personal-region-filter" aria-label="個人清單區域篩選">
+ <select id="personal-city-filter" aria-label="縣市或城市"><option value="">所有城市</option>${choices(cities,personalCity)}</select>
+ <select id="personal-district-filter" aria-label="行政區"><option value="">所有行政區</option>${choices(districts,personalDistrict)}</select>
+ </div>`;
 }
 function filteredStores() {
- return data.stores.filter(store=>(!category || store.categories.includes(category)) &&
-  (!search || [store.name,store.note,...store.categories,...store.meals].some(text=>text.toLowerCase().includes(search.toLowerCase()))));
+ return data.stores.filter(store=>{
+  const [city,district]=regionParts(store);
+  return (!category||store.categories.includes(category))&&(!personalCity||city===personalCity)
+   &&(!personalDistrict||district===personalDistrict)
+   &&(!search||[store.name,store.note,regionLabel(store),...store.categories,...store.meals].some(text=>text.toLowerCase().includes(search.toLowerCase())));
+ });
 }
 function storeCards() {
- return filteredStores().map(store=>`<article class="card"><div class="between"><h3>${e(store.name)}</h3>${btn('詳情','store-detail',store.id)}</div><p>${storeTags(store)}</p><small>${store.price!==''?'約 $'+e(store.price)+'　':''}${store.minutes!==''?'走路 '+e(store.minutes)+' 分':''}</small></article>`).join('')||'<p class="empty">這裡還沒有符合的店家。</p>';
+ return filteredStores().map(store=>`<article class="card"><div class="between"><h3>${e(store.name)}</h3>${btn('詳情','store-detail',store.id)}</div><p>${storeTags(store)}</p><small>${regionLabel(store)?e(regionLabel(store))+'　':''}${store.price!==''?'約 $'+e(store.price)+'　':''}</small></article>`).join('')||'<p class="empty">這裡還沒有符合的店家。</p>';
 }
 function list() {
  return `<div class="row">${btn('我的清單','list-mode','','chip '+(!shared?'on':''))}${btn('共享清單','list-mode','shared','chip '+(shared?'on':''))}</div>`+
- (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類或備註" aria-label="搜尋店家" value="${e(search)}">${chips(['全部',...data.categories],category||'全部','category')}<div class="row">${btn('＋ 分類','new-category')}${category?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
+ (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類、區域或備註" aria-label="搜尋店家" value="${e(search)}">${chips(['全部',...data.categories],category||'全部','category')}${personalRegionFilters()}<div class="row">${btn('管理分類','personal-categories')}${category?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
 }
 function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',note:'',meals:[],categories:[]}) {
  modal(title(store.id?'編輯店家':'新增店家')+`<form data-form="store" data-id="${e(store.id)}">
  <label>店名<input name="name" required maxlength="80" value="${e(store.name)}"></label>
  <label>Google Maps 連結<input name="map" type="url" value="${e(store.map)}"></label>
- <div class="split"><label>約多少元<input name="price" type="number" min="0" value="${e(store.price)}"></label><label>走路幾分鐘<input name="minutes" type="number" min="0" value="${e(store.minutes)}"></label></div>
+ ${regionFields(store,data.stores)}
+ <label>約多少元<input name="price" type="number" min="0" value="${e(store.price)}"></label>
  <label>店家評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(store.rating)}"></label>
- <div class="row">${meals.map(item=>`<label class="check"><input type="checkbox" name="meals" value="${item}" ${store.meals.includes(item)?'checked':''}>${item}</label>`).join('')}</div>
- <label>分類（用逗號隔開）<input name="categories" maxlength="250" placeholder="公司附近、台式小吃" value="${e(store.categories.join('、'))}"></label>
+ <fieldset class="store-checks"><legend>餐別</legend><div class="row">
+ <label class="check"><input type="checkbox" data-all-meals ${meals.every(item=>store.meals.includes(item))?'checked':''}>全部</label>
+ ${meals.map(item=>`<label class="check"><input type="checkbox" name="meals" value="${item}" ${store.meals.includes(item)?'checked':''}>${item}</label>`).join('')}</div></fieldset>
+ <fieldset class="store-checks"><legend>分類</legend><div class="row">${uniqueSorted([...data.categories,...store.categories]).map(item=>`<label class="check"><input type="checkbox" name="categories" value="${e(item)}" ${store.categories.includes(item)?'checked':''}>${e(item)}</label>`).join('')}</div>
+ <label>新增分類<input name="newCategory" maxlength="60" placeholder="例如 速食、港式"></label></fieldset>
  <label>私人備註<textarea name="note" maxlength="1000">${e(store.note)}</textarea></label><button class="primary">儲存</button></form>`);
 }
 function detail(store) {
  const logs = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(title(store.name)+`<p>${storeTags(store)}</p><p>${e(store.note)}</p>${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
+ modal(title(store.name)+`<p>${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(store.note)}</p>${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
 }
 function logForm(store,log) {
  modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
@@ -133,23 +260,38 @@ function merge(incoming) {
  const textArray=(value)=>Array.isArray(value) && value.every(known);
  const fields=(item,keys)=>item && keys.every(field=>known(item[field]));
  if(!incoming || !Array.isArray(incoming.stores)||!Array.isArray(incoming.history)||!textArray(incoming.categories)
-    || !incoming.stores.every(item=>fields(item,['id','name','map','price','minutes','note']) && textArray(item.meals) && textArray(item.categories))
+    || !incoming.stores.every(item=>fields(item,['id','name','map','price','minutes','note']) && textArray(item.meals) && textArray(item.categories) && (item.region===undefined || (known(item.region) && item.region.length<=80)))
     || !incoming.history.every(item=>fields(item,['id','store','date','dish','rating','note']) && (item.companions===undefined || (known(item.companions) && item.companions.length<=100)))) throw Error('這個檔案不是有效的備份。');
  if(!confirm(`匯入 ${incoming.stores.length} 家店、${incoming.history.length} 筆用餐紀錄？這台裝置已有的紀錄會保留。`))return;
  const combine=(left,right)=>[...new Map([...left,...right].map(x=>[x.id,x])).values()];
  save({...data,stores:combine(incoming.stores,data.stores),history:combine(incoming.history,data.history),categories:[...new Set([...data.categories,...incoming.categories])]});
  close();render();notify('已匯入');
 }
+function personalCategories() {
+ modal(title('管理分類')+`<div class="row">${btn('＋ 新增分類','new-category','','primary')}</div>${data.categories.map(name=>`<div class="card between"><b>${e(name)}</b><div class="row">${btn('改名','personal-rename-category',name)}${btn('刪除分類','personal-remove-category',name,'danger')}</div></div>`).join('')||'<p class="empty">還沒有分類。</p>'}`);
+}
+function replacePersonalCategory(oldName,newName) {
+ if(!data.categories.includes(oldName)||newName===oldName)return;
+ const replace=items=>[...new Set(items.map(name=>name===oldName?newName:name).filter(Boolean))];
+ const stores=data.stores.map(store=>store.categories.includes(oldName)?{...store,categories:replace(store.categories)}:store);
+ save({...data,categories:replace(data.categories),stores});
+ if(category===oldName)category=newName;
+ if(filter.category===oldName)filter.category=newName;
+ resetDraw();
+}
 const actions = {
- nav(value){page=value;room='';render();window.scrollTo(0,0);},
- 'list-mode'(value){shared=value==='shared';room='';render();},
- settings, close, filters,
+ nav(value){navigate({page:value,room:'',shared});},
+ 'list-mode'(value){navigate({page:'list',room:'',shared:value==='shared'});},
+ settings, close, 'app-back':back, filters,
  theme(value){if(themes[value])save({...data,theme:value});render();settings();},
- meal(value){filter.meal=filter.meal===value?'':value;result='';tried=false;render();},
- pick(){pick();render();document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});},
+ meal(value){resetDraw();filter.meal=value==='全部'?'':value;render();},
+ pick:animatePick,
  category(value){category=value==='全部'?'':value;render();},
- 'new-category'(){modal(title('新增分類')+'<form data-form="category"><label>名稱<input name="name" maxlength="30" required></label><button class="primary">新增</button></form>');},
- 'category-pick'(){pick(filteredStores());page='home';render();document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});},
+ 'personal-categories':personalCategories,
+ 'personal-rename-category'(value){modal(title('修改分類名稱')+`<form data-form="rename-personal-category" data-id="${e(value)}"><label>分類名稱<input name="name" maxlength="60" value="${e(value)}" required></label><button class="primary">儲存</button></form>`);},
+ 'personal-remove-category'(value){if(confirm(`刪除「${value}」分類？店家會保留。`)){replacePersonalCategory(value,'');render();personalCategories();}},
+ 'new-category'(){modal(title('新增分類')+'<form data-form="category"><label>名稱<input name="name" maxlength="60" required></label><button class="primary">新增</button></form>');},
+ 'category-pick'(){resetDraw();Object.assign(filter,{category,city:personalCity,district:personalDistrict});navigate({page:'home',room:'',shared});return animatePick();},
  store(value){storeForm(data.stores.find(x=>x.id===value));},
  'store-detail'(value){detail(data.stores.find(x=>x.id===value));},
  'delete-store'(value){if(confirm('刪除店家與相關用餐紀錄？')){save({...data,stores:data.stores.filter(x=>x.id!==value),history:data.history.filter(x=>x.store!==value)});close();render();}},
@@ -178,6 +320,18 @@ document.addEventListener('input',event=>{
  }
 });
 document.addEventListener('change',async event=>{
+ const target=event.target,form=target.form;
+ if(form?.dataset.form==='store'&&(target.hasAttribute('data-all-meals')||target.name==='meals')){
+  const all=form.querySelector('[data-all-meals]'),inputs=[...form.querySelectorAll('[name=meals]')];
+  if(target===all)inputs.forEach(input=>input.checked=all.checked);
+  else all.checked=inputs.every(input=>input.checked);
+  return;
+ }
+ if(form?.dataset.form==='filters'&&target.name==='city'){
+  form.elements.district.innerHTML=drawDistrictOptions(target.value,'');return;
+ }
+ if(event.target.id==='personal-city-filter'){personalCity=event.target.value;personalDistrict='';render();return;}
+ if(event.target.id==='personal-district-filter'){personalDistrict=event.target.value;render();return;}
  if(!event.target.hasAttribute('data-import'))return;
  try { const file=event.target.files[0];if(file)merge(JSON.parse(await file.text())); }
  catch(error){notify(error.message||'匯入失敗');}
@@ -193,17 +347,25 @@ document.addEventListener('submit',async event=>{
  const input=new FormData(form), fields=Object.fromEntries(input);
  try {
  switch(form.dataset.form) {
-  case 'filters':filter={meal:filter.meal,...fields};result='';tried=false;break;
+  case 'filters':resetDraw();filter={meal:filter.meal,...fields};break;
   case 'category': {
    const name=fields.name.trim();if(!name)throw Error('請填分類名稱。');
    save({...data,categories:[...new Set([...data.categories,name])]});break;
+  }
+  case 'rename-personal-category': {
+   const name=fields.name.trim(),original=form.dataset.id;
+   if(!name)throw Error('請填分類名稱。');
+   if(name!==original&&data.categories.includes(name)&&!confirm(`把「${original}」合併到「${name}」？`))return;
+   replacePersonalCategory(original,name);break;
   }
   case 'store': {
    const name=fields.name.trim();
    if(!name)throw Error('請填店名。');
    if(fields.map && !mapURL(fields.map))throw Error('請貼上 Google Maps 連結。');
-   const categories=[...new Set(fields.categories.split(/[,，、]/).map(x=>x.trim()).filter(Boolean))];
-   const store={...fields,id:form.dataset.id||id(),name,categories,meals:input.getAll('meals')};
+   const categories=[...new Set([...input.getAll('categories'),fields.newCategory?.trim()].filter(Boolean))];
+   const {city,district,price,rating,note}=fields;
+   const old=data.stores.find(x=>x.id===form.dataset.id);
+   const store={id:old?.id||id(),name,map:fields.map,price,rating,note,minutes:old?.minutes??'',categories,meals:input.getAll('meals'),region:formatRegion({city,district})};
    save({...data,stores:[...data.stores.filter(x=>x.id!==store.id),store],categories:[...new Set([...data.categories,...categories])]});break;
   }
   case 'meal-log': {
@@ -216,16 +378,20 @@ document.addEventListener('submit',async event=>{
  }catch(error){notify(error.message||'儲存失敗，請再試一次。');}
  finally{if(submitter)submitter.disabled=false;}
 });
+if(invite){
+ backTrail.push({page:'rooms',room:'',shared:false,scroll:0,nodes:null});
+ syncBackMarker();
+}
 render();
 const shareParams=new URL(location.href).searchParams;
 if(shareParams.has('shareTitle')||shareParams.has('shareText')||shareParams.has('shareUrl')){
  const shareText=shareParams.get('shareText')||'';
  const shareURL=[shareParams.get('shareUrl'),...(shareText.match(/https:\/\/[^\s]+/g)||[])].map(mapURL).find(Boolean);
  const name=(shareParams.get('shareTitle')||shareText.split(/https:\/\//)[0]).trim().slice(0,80);
- page='list';render();
+ navigate({page:'list',room:'',shared:false});
  storeForm({id:'',name,map:shareURL||'',price:'',minutes:'',rating:'',note:'',meals:[],categories:[]});
  const clean=new URL(location.href);
  for(const param of ['shareTitle','shareText','shareUrl'])clean.searchParams.delete(param);
- history.replaceState(null,'',clean);
+ history.replaceState(history.state,'',clean);
 }
 if ('serviceWorker' in navigator && location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(console.error);
