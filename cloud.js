@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.29';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.30';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.29',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.30',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -308,6 +308,7 @@ export function roomsView(type,key) {
  <div class="event-menu-strip" aria-label="菜單照片">${menus.map((menu,i)=>`<div class="menu-tile"><button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>
  ${canEditMenus&&editingMenus&&r.status!=='cancelled'?`<div class="row menu-photo-actions">${btn('換照片','edit-menu-photo',menu.id)}${btn('刪除','delete-menu-photo',menu.id,'danger')}</div>`:''}</div>`).join('')}</div>
  <div class="row menu-room-actions">${canEditMenus&&editingMenus&&r.status!=='cancelled'&&menus.length<5?btn('新增菜單照片','edit-menu-photo'):''}
+ ${isAdmin&&['ordering','closed'].includes(r.status)?btn('點餐提醒','edit-order-reminder',key):''}
  ${isAdmin&&['ordering','closed'].includes(r.status)?btn('編輯品項','edit-menu-items',key):''}
  ${r.type==='event'&&r.shop?btn('複製開新團','copy-event-form',key):''}
  ${canEditMenus&&editingMenus&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
@@ -442,6 +443,12 @@ function orderNameInput(nick,order) {
 function eventMenuPhotos(room) {
  return [...(room?.menu?[{id:'legacy',photo:room.menu}]:[]),...(content.menus||[])];
 }
+function orderReminderField(value='') {
+ return `<label>點餐提醒（選填）<textarea name="orderReminder" maxlength="300" rows="2" placeholder="例如：飲料請填甜度、冰塊；便當請註明飯多或飯少">${e(value)}</textarea></label>`;
+}
+function orderReminderDisplay(value) {
+ return value?`<div class="card" style="white-space:pre-wrap;overflow-wrap:anywhere"><b>點餐提醒</b><br>${e(value)}</div>`:'';
+}
 function orderMenuPhotos() {
  const photos=eventMenuPhotos(roomState);
  if(!photos.length)return '';
@@ -563,22 +570,26 @@ export async function roomAction(action,value,fields) {
   if(text.length>field.maxLength){notify('點餐內容最多 400 字');return;}
   field.value=text;notify('已加入點單');return;
  }
+ if(action==='edit-order-reminder'){
+  if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
+  modal(title('點餐提醒')+`<form data-form="save-order-reminder" data-id="${e(value)}">${orderReminderField(roomState.orderReminder)}<button class="primary">儲存提醒</button></form>`);return;
+ }
  if(action==='edit-order'){
   if(roomState?.status!=='ordering')return;
   const order=content.orders?.find(x=>x.id===value&&ownsOrder(x));
   if(value&&!order)return;
   const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
-  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
+  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}${orderReminderDisplay(roomState.orderReminder)}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
  }
  if(action==='copy-event-form'){
   if(active!==value||roomState?.type!=='event'||!roomState.shop||!member)return;
   modal(title('複製開新團')+`<p>餐廳 ${e(roomState.shop)}。會帶入目前還保留的菜單照片。</p>
   <form data-form="copy-event" data-id="${e(value)}"><label>新活動名稱<input name="name" maxlength="80" value="${e(roomState.name)}" required></label>
   <label>日期與時間（台灣時間）<input name="when" type="datetime-local"></label>
-  ${rosterFields(roomState.roster)}<button class="primary">建立新團並開放點餐</button></form>`);return;
+  ${rosterFields(roomState.roster)}${orderReminderField(roomState.orderReminder)}<button class="primary">建立新團並開放點餐</button></form>`);return;
  }
  if(action==='menu-form'){
-  modal(title('開放點餐')+`<form data-form="start-orders" data-id="${e(active)}"><label>店名<input name="shop" maxlength="80" value="${e(content.options?.find(x=>x.id===roomState.winner)?.name||roomState.shop||'')}" required></label><label>菜單照片 1<input name="photo1" type="file" accept="image/*"></label><details><summary>再加菜單照片（最多 5 張）</summary>${menuSlots.slice(1).map(slot=>'<label>菜單照片 '+slot+'<input name="photo'+slot+'" type="file" accept="image/*"></label>').join('')}</details><button class="primary">開放點餐</button></form>`);return;
+  modal(title('開放點餐')+`<form data-form="start-orders" data-id="${e(active)}"><label>店名<input name="shop" maxlength="80" value="${e(content.options?.find(x=>x.id===roomState.winner)?.name||roomState.shop||'')}" required></label>${orderReminderField(roomState.orderReminder)}<label>菜單照片 1<input name="photo1" type="file" accept="image/*"></label><details><summary>再加菜單照片（最多 5 張）</summary>${menuSlots.slice(1).map(slot=>'<label>菜單照片 '+slot+'<input name="photo'+slot+'" type="file" accept="image/*"></label>').join('')}</details><button class="primary">開放點餐</button></form>`);return;
  }
  if(action==='edit-menu-photo'){
   if(member?.role!=='admin'||!['ordering','closed'].includes(roomState?.status))return;
@@ -723,7 +734,7 @@ export async function roomAction(action,value,fields) {
   }
   const status=isCopy?'ordering':type==='list'?'list':'voting';
   const batch=f.writeBatch(db);
-  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop,...(menuItems?{menuItems}:{}),...(type==='event'&&fields.roster?.trim()?{roster:rosterText(fields.roster)}:{})});
+  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop,...(menuItems?{menuItems}:{}),...(action==='copy-event'&&fields.orderReminder?.trim()?{orderReminder:fields.orderReminder.trim()}:{}),...(type==='event'&&fields.roster?.trim()?{roster:rosterText(fields.roster)}:{})});
   batch.set(f.doc(db,'invites',key),{name,mode});
   batch.set(own(key),{nick,role:'admin'});
   batch.set(recovery(code),{room:key,owner:uid});
@@ -918,6 +929,11 @@ export async function roomAction(action,value,fields) {
   });
   if(active===key)close();notify('菜單照片已儲存');return;
  }
+ if(action==='save-order-reminder'){
+  if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))throw Error('請以主揪身分開啟活動。');
+  await f.updateDoc(root(value),{orderReminder:fields.orderReminder.trim()});
+  if(active===value)close();notify('點餐提醒已儲存');return;
+ }
  if(action==='start-orders'){
   const key=value,shop=required(fields.shop,'店名');
   if(key!==active||roomState?.type!=='event'||member?.role!=='admin'||!['voting','chosen'].includes(roomState.status))throw Error('請重新開啟揪吃活動。');
@@ -928,7 +944,7 @@ export async function roomAction(action,value,fields) {
   }
   if(active!==key)throw Error('活動已切換，請重新開放點餐。');
   const batch=f.writeBatch(db);
-  batch.update(root(key),{status:'ordering',shop});
+  batch.update(root(key),{status:'ordering',shop,orderReminder:(fields.orderReminder||'').trim()});
   for(const {slot,photo} of photos)batch.set(f.doc(db,'rooms',key,'menus',slot),{photo});
   await batch.commit();if(active===key)close();return;
  }
