@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.26';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.27';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.26',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.27',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -308,6 +308,7 @@ export function roomsView(type,key) {
  <div class="event-menu-strip" aria-label="菜單照片">${menus.map((menu,i)=>`<div class="menu-tile"><button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>
  ${canEditMenus&&editingMenus&&r.status!=='cancelled'?`<div class="row menu-photo-actions">${btn('換照片','edit-menu-photo',menu.id)}${btn('刪除','delete-menu-photo',menu.id,'danger')}</div>`:''}</div>`).join('')}</div>
  <div class="row menu-room-actions">${canEditMenus&&editingMenus&&r.status!=='cancelled'&&menus.length<5?btn('新增菜單照片','edit-menu-photo'):''}
+ ${isAdmin&&['ordering','closed'].includes(r.status)?btn('編輯品項','edit-menu-items',key):''}
  ${r.type==='event'&&r.shop?btn('複製開新團','copy-event-form',key):''}
  ${canEditMenus&&editingMenus&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
  ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}</div>
@@ -408,6 +409,23 @@ async function menuManager() {
  modal(title('菜單空間管理')+'<p>清理已結束活動的菜單照片。活動日期與點餐名單會保留。</p>'+
   (entries.map(room=>`<div class="card between"><div><b>${e(room.name)}</b><br><small>${e(eventDate(room.when))}</small></div>${btn('清除照片','manager-clear-menus',room.id,'danger')}</div>`).join('')||'<p>目前沒有已結束的活動。</p>'));
 }
+function menuLines(items='') {
+ return [...new Set(items.split(/\r?\n/).map(line=>line.trim()).filter(Boolean))];
+}
+function menuPicker() {
+ const items=menuLines(roomState?.menuItems);
+ if(!items.length)return '';
+ return `<details><summary>選品項</summary><label>搜尋品項<input id="menu-item-search" type="search"></label>
+ <div class="menu-item-options" style="max-height:13rem;overflow:auto">${items.map(item=>`<div data-menu-item style="margin:4px 0">${btn('＋ '+item,'add-menu-item',item)}</div>`).join('')}</div>
+ </details>`;
+}
+document.addEventListener('input',event=>{
+ if(event.target.id!=='menu-item-search')return;
+ const keyword=event.target.value.trim().toLowerCase();
+ for(const row of event.target.form.querySelectorAll('[data-menu-item]')){
+  row.hidden=!row.textContent.toLowerCase().includes(keyword);
+ }
+});
 export async function roomAction(action,value,fields) {
  if(action==='menu-manager'){await menuManager();return;}
  if(action==='manager-clear-menus'){
@@ -460,12 +478,23 @@ export async function roomAction(action,value,fields) {
   if(!token.test(key||''))throw Error('找不到有效的邀請連結。');
   close();editRoom(key);return;
  }
+ if(action==='edit-menu-items'){
+  if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
+  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}"><label>一行一個品項，價格可以一起貼<textarea name="items" maxlength="12000" rows="9" placeholder="雞腿飯 110">${e(roomState.menuItems||'')}</textarea></label><button class="primary">儲存品項</button></form>`);return;
+ }
+ if(action==='add-menu-item'){
+  const field=document.querySelector('form[data-form="order-form"] textarea[name="text"]');
+  if(!field||roomState?.status!=='ordering')return;
+  const text=[field.value.trimEnd(),value].filter(Boolean).join('\n');
+  if(text.length>field.maxLength){notify('點餐內容最多 400 字');return;}
+  field.value=text;notify('已加入點單');return;
+ }
  if(action==='edit-order'){
   if(roomState?.status!=='ordering')return;
   const order=content.orders?.find(x=>x.id===value&&ownsOrder(x));
   if(value&&!order)return;
   const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
-  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}"><label>用餐人名<input name="nick" maxlength="30" required value="${e(nick)}"></label><label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
+  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}"><label>用餐人名<input name="nick" maxlength="30" required value="${e(nick)}"></label>${menuPicker()}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
  }
  if(action==='copy-event-form'){
   if(active!==value||roomState?.type!=='event'||!roomState.shop||!member)return;
@@ -585,12 +614,19 @@ export async function roomAction(action,value,fields) {
   if(active===key){release();close();editRoom('');}
   notify('活動已刪除');return;
  }
+ if(action==='save-menu-items'){
+  if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))throw Error('請以主揪身分開啟活動。');
+  const lines=menuLines(fields.items);
+  if(lines.length>200||lines.some(line=>line.length>120)||lines.join('\n').length>12000)throw Error('最多 200 個品項，每行最多 120 字，合計最多 12,000 字。');
+  await f.updateDoc(root(value),{menuItems:lines.join('\n')});
+  if(active===value)close();notify('品項已儲存');return;
+ }
  if(action==='create-room'||action==='copy-event'){
   const isCopy=action==='copy-event';
   const name=required(fields.name,'名稱'),nick=required(isCopy?member?.nick:fields.nick,'暱稱');
   const key=id(),code=id(),type=!isCopy&&value==='list'?'list':'event',mode=fields.mode==='read'?'read':'edit';
   const when=fields.when?.replace('T',' ')||'';
-  let shop='',photos=[];
+  let shop='',photos=[],menuItems='';
   if(isCopy){
    if(active!==value||roomState?.type!=='event')throw Error('請重新開啟原本的活動。');
    const [source,menuDocs]=await Promise.all([
@@ -600,11 +636,12 @@ export async function roomAction(action,value,fields) {
    const original=source.data();
    if(active!==value||original?.type!=='event'||!original.shop)throw Error('找不到原本的餐廳。');
    shop=original.shop;
+   menuItems=original.menuItems||'';
    photos=[original.menu,...menuDocs.docs.map(doc=>doc.data().photo)].filter(Boolean).slice(0,menuSlots.length);
   }
   const status=isCopy?'ordering':type==='list'?'list':'voting';
   const batch=f.writeBatch(db);
-  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop});
+  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop,...(menuItems?{menuItems}:{})});
   batch.set(f.doc(db,'invites',key),{name,mode});
   batch.set(own(key),{nick,role:'admin'});
   batch.set(recovery(code),{room:key,owner:uid});
