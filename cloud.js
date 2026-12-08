@@ -1,5 +1,5 @@
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.28';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.29';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +10,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.28',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.29',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -294,7 +294,7 @@ export function roomsView(type,key) {
  if(r.type==='list'&&districtFilter&&!districts.includes(districtFilter))districtFilter='';
  const visible=r.type==='list'?filteredSharedOptions(options):options;
  const canEditMenus=isAdmin&&['ordering','closed','cancelled'].includes(r.status);
- const menus=[...(r.menu?[{id:'legacy',photo:r.menu}]:[]),...(content.menus||[])];
+ const menus=eventMenuPhotos(r);
  const picked=options.find(option=>option.id===r.winner);
  const canAdd=r.type==='list'?(isAdmin||member?.role==='edit'):r.status==='voting';
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
@@ -439,44 +439,16 @@ function orderNameInput(nick,order) {
  if(order&&!names.includes(nick))names.push(nick);
  return `<label>用餐人名<select name="nick" required><option value="">選擇自己或要代填的同事</option>${names.map(name=>`<option value="${e(name)}"${name===nick?' selected':''}>${e(name)}</option>`).join('')}</select></label>`;
 }
-let ocrScript;
-function loadOCR() {
- if(globalThis.Tesseract)return Promise.resolve(globalThis.Tesseract);
- if(!ocrScript)ocrScript=new Promise((resolve,reject)=>{
-  const script=document.createElement('script');
-  script.src='https://cdn.jsdelivr.net/npm/tesseract.js@6.0.1/dist/tesseract.min.js';
-  script.onload=()=>globalThis.Tesseract?resolve(globalThis.Tesseract):reject(new Error('OCR 未載入'));
-  script.onerror=()=>{script.remove();reject(new Error('OCR 未載入'));};
-  document.head.append(script);
- }).catch(error=>{ocrScript=null;throw error;});
- return ocrScript;
+function eventMenuPhotos(room) {
+ return [...(room?.menu?[{id:'legacy',photo:room.menu}]:[]),...(content.menus||[])];
 }
-async function recognizeMenu() {
- const form=document.querySelector('form[data-form="save-menu-items"]'),field=form?.elements.items;
- if(!field||form.dataset.id!==active||member?.role!=='admin')return;
- const slot=form.elements.ocrPhoto.value;
- const photo=slot==='legacy'?roomState.menu:content.menus?.find(item=>item.id===slot)?.photo;
- if(!photo){notify('請先選擇菜單照片');return;}
- const status=form.querySelector('[data-ocr-status]');
- let worker;
- try {
-  status.textContent='正在準備繁體中文辨識…';
-  const engine=await loadOCR();
-  worker=await engine.createWorker(['chi_tra','eng'],1,{logger:m=>{
-   if(m.status==='recognizing text')status.textContent='辨識中 '+Math.round(m.progress*100)+'%';
-  }});
-  const {data}=await worker.recognize(photo);
-  if(!form.isConnected)return;
-  const result=menuLines(data.text).join('\n');
-  if(!result){status.textContent='沒有辨識出文字，可以直接輸入品項。';return;}
-  const draft=[field.value.trimEnd(),result].filter(Boolean).join('\n');
-  if(draft.length>field.maxLength){status.textContent='文字超過上限，請先縮短草稿。';return;}
-  field.value=draft;status.textContent='已加入草稿。請核對品項與價格後再儲存。';
- }catch{
-  status.textContent='辨識暫時無法使用，可以直接輸入或貼上品項。';
- }finally{
-  if(worker)await worker.terminate().catch(()=>{});
- }
+function orderMenuPhotos() {
+ const photos=eventMenuPhotos(roomState);
+ if(!photos.length)return '';
+ return `<section aria-label="對照菜單">
+ <div class="between"><b>菜單照片</b><small>${photos.length>1?'左右滑動 · 點圖放大':'點圖放大'}</small></div>
+ <div class="event-menu-strip">${photos.map((menu,i)=>`<div class="menu-tile" style="flex-basis:${photos.length>1?'87%':'100%'}">
+ <button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" style="height:clamp(150px,32dvh,240px)" alt="放大第 ${i+1} 張菜單" src="${e(menu.photo)}"></button></div>`).join('')}</div></section>`;
 }
 function menuLines(items='') {
  return [...new Set(items.split(/\r?\n/).map(line=>line.trim()).filter(Boolean))];
@@ -556,7 +528,6 @@ export async function roomAction(action,value,fields) {
   if(!token.test(key||''))throw Error('找不到有效的邀請連結。');
   close();editRoom(key);return;
  }
- if(action==='ocr-menu'){await recognizeMenu();return;}
  if(action==='common-rosters'){
   const rows=Object.entries(commonRosters());
   modal(title('常用名單')+btn('＋ 新增名單','common-roster-form','','primary')+rows.map(([key,list])=>`<div class="card between"><b>${e(list.name)} · ${rosterNames(list.names).length} 人</b><div class="row">${btn('編輯','common-roster-form',key)}${btn('刪除','remove-common-roster',key,'danger')}</div></div>`).join(''));return;
@@ -583,9 +554,7 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='edit-menu-items'){
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
-  const photos=[...(roomState.menu?[{id:'legacy'}]:[]),...(content.menus||[])];
-  const ocr=photos.length?`<label>辨識哪張照片<select name="ocrPhoto">${photos.map((photo,i)=>`<option value="${e(photo.id)}">菜單 ${i+1}</option>`).join('')}</select></label>${btn('辨識照片','ocr-menu')}<p data-ocr-status role="status"></p>`:'';
-  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}">${ocr}<label>一行一個品項，價格可以一起貼<textarea name="items" maxlength="12000" rows="9" placeholder="雞腿飯 110">${e(roomState.menuItems||'')}</textarea></label><button class="primary">儲存品項</button></form>`);return;
+  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}"><label>一行一個品項，價格可以一起貼<textarea name="items" maxlength="12000" rows="9" placeholder="雞腿飯 110">${e(roomState.menuItems||'')}</textarea></label><button class="primary">儲存品項</button></form>`);return;
  }
  if(action==='add-menu-item'){
   const field=document.querySelector('form[data-form="order-form"] textarea[name="text"]');
@@ -599,7 +568,7 @@ export async function roomAction(action,value,fields) {
   const order=content.orders?.find(x=>x.id===value&&ownsOrder(x));
   if(value&&!order)return;
   const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
-  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderNameInput(nick,order)}${menuPicker()}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
+  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
  }
  if(action==='copy-event-form'){
   if(active!==value||roomState?.type!=='event'||!roomState.shop||!member)return;
@@ -637,7 +606,7 @@ export async function roomAction(action,value,fields) {
   editingMenus=!editingMenus;refreshRooms();return;
  }
  if(action==='zoom-menu'){
-  const menus=[...(roomState?.menu?[{id:'legacy',photo:roomState.menu}]:[]),...(content.menus||[])];
+  const menus=eventMenuPhotos(roomState);
   const index=menus.findIndex(menu=>menu.id===value);
   if(index<0)return;
   modal(title('菜單')+`<div class="menu-gallery" id="menu-gallery" tabindex="0" aria-label="菜單照片，可左右滑動">${menus.map((menu,i)=>`<figure><img alt="菜單第 ${i+1} 張" src="${e(menu.photo)}"><figcaption>${i+1} / ${menus.length}</figcaption></figure>`).join('')}</div>
