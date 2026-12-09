@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.32';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.33';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.32';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.33';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -11,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.32',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.33',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -519,7 +519,8 @@ function renderMenuEditor(node,{mains,groups}) {
  <label>類型<select data-kind><option${group.kind==='附餐'?' selected':''}>附餐</option><option${group.kind==='口味'?' selected':''}>口味</option></select></label>
  <div class="split"><label>最少選幾項<input data-min type="number" min="0" max="8" required value="${e(group.min)}"></label>
  <label>最多選幾項<input data-max type="number" min="1" max="8" required value="${e(group.max)}"></label></div>
- <label>可點選的內容（每行一個）<textarea data-choices rows="3" required placeholder="可樂&#10;紅茶">${e(group.choices.join('\n'))}</textarea></label>
+ <div class="between"><label for="menu-choices-${i}">可點選的內容（每行一個）</label>${btn('清空內容','menu-clear-choices',i)}</div>
+ <textarea id="menu-choices-${i}" data-choices rows="3" required placeholder="每行輸入一個選項">${e(group.choices.join('\n'))}</textarea>
  ${btn('移除選項組','menu-remove-group',i,'danger')}</fieldset>`).join('')}`;
 }
 function readMenuEditor(node) {
@@ -554,8 +555,8 @@ function configureMain(form,item,previous,index=-1) {
  const node=form.querySelector('[data-order-config]');
  if(!node)return;
  node.dataset.main=item.name;node.dataset.index=index;
- node.innerHTML=`<div class="card"><b>${e(item.name)}</b>${item.groups.map((group,i)=>`<fieldset data-choice-group="${i}"><legend>${e(group.name)}（${group.min?group.min===group.max?'選 '+group.min+' 項':'選 '+group.min+'–'+group.max+' 項':'選填，最多 '+group.max+' 項'}）</legend>
- ${group.choices.map(choice=>`<label class="check"><input type="${group.max===1&&group.min===1?'radio':'checkbox'}" name="choice-${i}" value="${e(choice)}"${previous?.choices.some(x=>x.group===group.name&&x.item===choice)?' checked':''}>${e(choice)}</label>`).join('')}</fieldset>`).join('')}
+ node.innerHTML=`<div class="card"><b>${e(item.name)}</b>${item.groups.map((group,i)=>`<fieldset class="order-choice-group" data-choice-group="${i}"><legend>${e(group.name)}（${group.min?group.min===group.max?'選 '+group.min+' 項':'選 '+group.min+'–'+group.max+' 項':'選填，最多 '+group.max+' 項'}）</legend>
+ <div class="order-choice-list">${group.choices.map(choice=>`<label class="order-choice"><input type="${group.max===1&&group.min===1?'radio':'checkbox'}" name="choice-${i}" value="${e(choice)}"${previous?.choices.some(x=>x.group===group.name&&x.item===choice)?' checked':''}><span>${e(choice)}</span></label>`).join('')}</div></fieldset>`).join('')}
  ${btn(index<0?'加入點單':'套用更改','apply-order-main','','primary')}${btn('取消','cancel-order-config')}</div>`;
  node.scrollIntoView({block:'nearest'});
 }
@@ -664,6 +665,11 @@ export async function roomAction(action,value,fields) {
   const mains=currentMenu().map(item=>({...item,groups:item.groups.map(group=>groups.findIndex(x=>x.name===group.name))}));
   modal(title('編輯菜單')+`<form data-form="save-menu-items" data-id="${e(value)}"><div data-menu-editor></div><button class="primary">儲存菜單</button></form>`);
   renderMenuEditor(document.querySelector('[data-menu-editor]'),{mains,groups});return;
+ }
+ if(action==='menu-clear-choices'){
+  const field=document.getElementById('menu-choices-'+value);
+  if(field?.closest('[data-menu-editor]')){field.value='';field.focus();}
+  return;
  }
  if(['menu-add-main','menu-remove-main','menu-add-group','menu-remove-group','insert-order-group'].includes(action)){
   const editor=document.querySelector('[data-menu-editor]');if(!editor)return;
