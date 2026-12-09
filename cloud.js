@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.34';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.35';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.34';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.35';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -11,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.34',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.35',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -496,7 +496,7 @@ function stockWarnings(room,orders,isAdmin) {
 function itemSummary(room,orders) {
  const {variants,mains,sides,manual}=totals(orders);
  const rows=(title,groups)=>groups.size?[title,...[...groups.values()].map(group=>group.label+' ×'+group.qty+'｜'+peopleLabel(group)),'']:[];
- return [room.name,room.shop,'',...rows('套餐／口味明細',variants),...rows('主餐統計',mains),...rows('附餐統計',sides),...(manual.length?['手填點單',...manual.map(x=>x.nick+'：'+x.text)]:[])].filter(x=>x!==undefined).join('\n');
+ return [room.name,room.shop,'',...rows('套餐／口味明細',variants),...rows('主餐統計',mains),...(sides.size?['附餐統計',...[...sides].flatMap(([name,items])=>rows(name,items))]:[]),...(manual.length?['手填點單',...manual.map(x=>x.nick+'：'+x.text)]:[])].filter(x=>x!==undefined).join('\n');
 }
 function showItemTotals(key) {
  if(active!==key||!roomState)return;
@@ -510,7 +510,7 @@ function showItemTotals(key) {
   return `<p><b>${e(group.label)} ×${group.qty}</b><br><small>${e(peopleLabel(group))}</small>
   ${follow&&roomState.status==='ordering'&&available?(full?' · 已點滿':btn('跟點＋1','follow-order',variantKey(line))):''}</p>`;
  }).join('')}</section>`:'';
- modal(title('按品項看')+btn('複製統整結果','copy-order-totals')+section('套餐／口味明細',variants,true)+section('主餐統計',mains)+section('附餐統計',sides)+
+ modal(title('按品項看')+btn('複製統整結果','copy-order-totals')+section('套餐／口味明細',variants,true)+section('主餐統計',mains)+ (sides.size?`<section aria-label="附餐統計"><h3>附餐統計</h3>${[...sides].map(([name,items])=>section(e(name),items)).join('')}</section>`:'')+
   (manual.length?`<section class="card"><h3>手填點單</h3>${manual.map(order=>`<p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>`).join('')}</section>`:''));
 }
 function renderMenuEditor(node,{mains,groups}) {

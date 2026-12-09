@@ -80,8 +80,13 @@ export function totals(orders) {
   for(const line of items){
    add(variants,variantKey(line),variantLabel(line),order,line);
    add(mains,line.main,line.main,order,line);
-   for(const x of line.choices.filter(choice=>choice.kind==='附餐'))add(sides,JSON.stringify([x.group,x.item]),x.group+'・'+x.item,order,line);
+   for(const choice of line.choices.filter(choice=>choice.kind==='附餐')){
+    if(!sides.has(choice.group))sides.set(choice.group,new Map());
+    add(sides.get(choice.group),choice.item,choice.item,order,line);
+   }
   }
  }
- return {variants,mains,sides,manual};
+ const rank=name=>name==='配餐'?0:name==='飲料'?2:1;
+ const groupedSides=new Map([...sides].sort(([a],[b])=>rank(a)-rank(b)));
+ return {variants,mains,sides:groupedSides,manual};
 }
