@@ -1,5 +1,6 @@
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.31';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.30';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.31';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.30',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.31',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -209,10 +210,10 @@ function orderSummary(room,orders) {
  const header=[room.name,room.shop,room.when?'日期 '+room.when:'','點餐名單（'+orders.length+' 筆）'].filter(Boolean);
  return [...header,'',...orders.map((order,index)=>`${index+1}. ${order.nick}：${order.text}`)].join('\n');
 }
-async function copyOrders() {
+async function copyOrders(byItem=false) {
  const orders=content.orders||[];
  if(roomState?.type!=='event'||!orders.length)return;
- const text=orderSummary(roomState,orders);
+ const text=byItem?itemSummary(roomState,orders):orderSummary(roomState,orders);
  try{await navigator.clipboard.writeText(text);notify('已複製點餐名單');}
  catch{
   modal(title('複製點餐名單')+`<textarea id="order-copy-text" readonly aria-label="點餐名單">${e(text)}</textarea>`);
@@ -313,7 +314,7 @@ export function roomsView(type,key) {
  ${r.type==='event'&&r.shop?btn('複製開新團','copy-event-form',key):''}
  ${canEditMenus&&editingMenus&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
  ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}</div>
- <div class="menu-section-heading"><h3>點餐名單</h3>${orders.length?btn('複製點餐名單','copy-orders'):''}</div>${rosterProgress(r,orders)}${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
+ <div class="menu-section-heading"><h3>點餐名單 · 按人看</h3>${orders.length?btn('複製點餐名單','copy-orders'):''}</div>${rosterProgress(r,orders)}${stockWarnings(r,orders,isAdmin)}${orders.length?btn('按品項看','order-totals',key):''}${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${r.type==='list'?`
  ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}${btn('管理分類','manage-categories',key)}</div>`:''}
  <div class="shared-filters">
@@ -460,12 +461,70 @@ function orderMenuPhotos() {
 function menuLines(items='') {
  return [...new Set(items.split(/\r?\n/).map(line=>line.trim()).filter(Boolean))];
 }
+function currentMenu(room=roomState) {
+ try{return menuConfig(room?.menuItems,room?.orderOptions);}
+ catch{return [];}
+}
+const usedMains=()=>countMains((content.orders||[]).flatMap(order=>orderLines(order.lines)));
 function menuPicker() {
- const items=menuLines(roomState?.menuItems);
+ const items=currentMenu(),used=usedMains();
  if(!items.length)return '';
- return `<details><summary>選品項</summary><label>搜尋品項<input id="menu-item-search" type="search"></label>
- <div class="menu-item-options" style="max-height:13rem;overflow:auto">${items.map(item=>`<div data-menu-item style="margin:4px 0">${btn('＋ '+item,'add-menu-item',item)}</div>`).join('')}</div>
- </details>`;
+ return `<section><label>搜尋品項<input id="menu-item-search" type="search"></label>
+ <div class="menu-item-options" style="max-height:13rem;overflow:auto">${items.map(item=>{
+  const left=item.limit===null?null:Math.max(0,item.limit-(used.get(item.name)||0));
+  return `<div data-menu-item class="row" style="margin:4px 0">${left===0?`<button class="light" type="button" disabled>${e(item.name)} · 已點滿</button>`:btn('＋ '+item.name,'configure-order-main',item.name)}${left>0?`<small>剩 ${left} 份</small>`:''}</div>`;
+ }).join('')}</div><div data-order-config></div></section>`;
+}
+function peopleLabel(group) {
+ return [...group.people].map(([name,qty])=>name+' ×'+qty).join('、');
+}
+function stockWarnings(room,orders,isAdmin) {
+ if(!isAdmin)return '';
+ const used=countMains(orders.flatMap(order=>orderLines(order.lines)));
+ return currentMenu(room).filter(item=>item.limit!==null&&(used.get(item.name)||0)>item.limit)
+  .map(item=>`<p role="status">${e(item.name)} 超出 ${used.get(item.name)-item.limit} 份，請和點餐人確認。</p>`).join('');
+}
+function itemSummary(room,orders) {
+ const {variants,mains,sides,manual}=totals(orders);
+ const rows=(title,groups)=>groups.size?[title,...[...groups.values()].map(group=>group.label+' ×'+group.qty+'｜'+peopleLabel(group)),'']:[];
+ return [room.name,room.shop,'',...rows('套餐／口味明細',variants),...rows('主餐統計',mains),...rows('附餐統計',sides),...(manual.length?['手填點單',...manual.map(x=>x.nick+'：'+x.text)]:[])].filter(x=>x!==undefined).join('\n');
+}
+function showItemTotals(key) {
+ if(active!==key||!roomState)return;
+ const orders=content.orders||[],{variants,mains,sides,manual}=totals(orders),used=usedMains();
+ const menu=currentMenu();
+ const section=(heading,groups,follow=false)=>groups.size?`<section class="card"><h3>${heading}</h3>${[...groups.values()].map(group=>{
+  const line=group.line, main=menu.find(item=>item.name===line.main);
+  let available=Boolean(main);
+  try{validateLine(line,menu);}catch{available=false;}
+  const full=main?.limit!==null&&main?.limit!==undefined&&(used.get(line.main)||0)>=main.limit;
+  return `<p><b>${e(group.label)} ×${group.qty}</b><br><small>${e(peopleLabel(group))}</small>
+  ${follow&&roomState.status==='ordering'&&available?(full?' · 已點滿':btn('跟點＋1','follow-order',variantKey(line))):''}</p>`;
+ }).join('')}</section>`:'';
+ modal(title('按品項看')+btn('複製統整結果','copy-order-totals')+section('套餐／口味明細',variants,true)+section('主餐統計',mains)+section('附餐統計',sides)+
+  (manual.length?`<section class="card"><h3>手填點單</h3>${manual.map(order=>`<p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>`).join('')}</section>`:''));
+}
+const activeOrderForm=()=>document.querySelector('form[data-form="order-form"]');
+function renderDraft(form,rows) {
+ form.elements.lines.value=JSON.stringify(rows);
+ form.querySelector('[data-order-draft]').innerHTML=rows.map((line,i)=>`<div class="row" style="margin:5px 0"><b>${e(variantLabel(line))} ×${line.qty}</b>
+ ${btn('−','draft-minus',i)}${btn('＋','draft-plus',i)}${btn('改口味／附餐','draft-edit',i)}</div>`).join('');
+}
+function configureMain(form,item,previous,index=-1) {
+ const node=form.querySelector('[data-order-config]');
+ if(!node)return;
+ node.dataset.main=item.name;node.dataset.index=index;
+ node.innerHTML=`<div class="card"><b>${e(item.name)}</b>${item.groups.map((group,i)=>`<fieldset data-choice-group="${i}"><legend>${e(group.name)}（${group.min?group.min===group.max?'選 '+group.min+' 項':'選 '+group.min+'–'+group.max+' 項':'選填，最多 '+group.max+' 項'}）</legend>
+ ${group.choices.map(choice=>`<label class="check"><input type="${group.max===1&&group.min===1?'radio':'checkbox'}" name="choice-${i}" value="${e(choice)}"${previous?.choices.some(x=>x.group===group.name&&x.item===choice)?' checked':''}>${e(choice)}</label>`).join('')}</fieldset>`).join('')}
+ ${btn(index<0?'加入點單':'套用更改','apply-order-main','','primary')}${btn('取消','cancel-order-config')}</div>`;
+ node.scrollIntoView({block:'nearest'});
+}
+function showOrder(order,follow) {
+ const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
+ const draft=order?orderLines(order.lines):follow?[{...follow,qty:1}]:[];
+ modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}${orderReminderDisplay(roomState.orderReminder)}
+ <input type="hidden" name="lines"><div data-order-draft></div><label>手填餐點／備註<textarea name="text" maxlength="400">${e(order?.lines?order.manual||'':order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);
+ const form=activeOrderForm();if(form)renderDraft(form,draft);
 }
 document.addEventListener('input',event=>{
  if(event.target.hasAttribute('data-roster-template')){
@@ -561,14 +620,67 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='edit-menu-items'){
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
-  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}"><label>一行一個品項，價格可以一起貼<textarea name="items" maxlength="12000" rows="9" placeholder="雞腿飯 110">${e(roomState.menuItems||'')}</textarea></label><button class="primary">儲存品項</button></form>`);return;
+  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}"><label>主餐（每行一項；限量寫「大麥克｜4」）<textarea name="items" maxlength="12000" rows="7" placeholder="雞腿飯">${e(roomState.menuItems||'')}</textarea></label>
+  <div class="row">${btn('＋ 甜度／冰塊','insert-order-group','drink')}${btn('＋ 飯量','insert-order-group','rice')}${btn('＋ 配餐／飲料','insert-order-group','combo')}</div>
+  <label>附餐及口味選項<textarea name="options" maxlength="12000" rows="8" placeholder="#附餐｜1｜1">${e(roomState.orderOptions||'')}</textarea></label>
+  <details><summary>填寫方式</summary><p>組標題寫「#名稱｜最少｜最多」，接著每行一個選項。甜度、冰塊、飯量等組別可在標題加「｜口味」。預設所有主餐會用到這些組，若要指定可寫「大麥克｜4｜配餐、飲料」，不用選附餐可寫「大麥克｜4｜-」。</p></details><button class="primary">儲存品項</button></form>`);return;
  }
- if(action==='add-menu-item'){
-  const field=document.querySelector('form[data-form="order-form"] textarea[name="text"]');
-  if(!field||roomState?.status!=='ordering')return;
-  const text=[field.value.trimEnd(),value].filter(Boolean).join('\n');
-  if(text.length>field.maxLength){notify('點餐內容最多 400 字');return;}
-  field.value=text;notify('已加入點單');return;
+ if(action==='order-totals'){showItemTotals(value);return;}
+ if(action==='copy-order-totals'){await copyOrders(true);return;}
+ if(action==='follow-order'){
+  if(roomState?.status!=='ordering')return;
+  const group=totals(content.orders||[]).variants.get(value);
+  if(!group)return;
+  const menu=currentMenu();validateLine(group.line,menu);
+  checkStock(menu,content.orders||[],[],[{...group.line,qty:1}]);
+  showOrder(null,group.line);return;
+ }
+ if(action==='insert-order-group'){
+  const field=document.querySelector('form[data-form="save-menu-items"] textarea[name="options"]');
+  if(!field)return;
+  const templates={drink:['#甜度｜1｜1｜口味','無糖','微糖','半糖','正常糖','#冰塊｜1｜1｜口味','去冰','微冰','少冰','正常冰'],rice:['#飯量｜1｜1｜口味','正常','飯少','飯多'],combo:['#配餐｜1｜1','薯條','雞塊','#飲料｜1｜1','可樂','紅茶']};
+  const lines=templates[value];if(!lines)return;
+  const existing=field.value.split(/\r?\n/);
+  let skip=false;
+  for(const line of lines){
+   if(line.startsWith('#'))skip=existing.some(old=>old.trim().split(/[|｜]/)[0]===line.split('｜')[0]);
+   if(!skip)existing.push(line);
+  }
+  field.value=existing.filter(Boolean).join('\n');return;
+ }
+ if(['configure-order-main','apply-order-main','cancel-order-config','draft-minus','draft-plus','draft-edit'].includes(action)){
+  const form=activeOrderForm();if(!form||roomState?.status!=='ordering')return;
+  const rows=orderLines(form.elements.lines.value),menu=currentMenu();
+  const node=form.querySelector('[data-order-config]');
+  const selected=rows[Number(value)];
+  if(action==='cancel-order-config'){if(node)node.innerHTML='';return;}
+  if(action==='configure-order-main'||action==='draft-edit'){
+   const item=menu.find(item=>item.name===(action==='draft-edit'?selected?.main:value));
+   if(!item)throw Error('這個主餐目前不在菜單。');
+   if(action==='configure-order-main'&&!item.groups.length){
+    const existing=rows.find(line=>line.main===item.name&&!line.choices.length);
+    if(existing){if(existing.qty>=99)throw Error('單一組合最多 99 份。');existing.qty++;}
+    else rows.push({main:item.name,qty:1,choices:[]});
+    renderDraft(form,rows);return;
+   }
+   configureMain(form,item,action==='draft-edit'?selected:null,action==='draft-edit'?Number(value):-1);return;
+  }
+  if(action==='apply-order-main'){
+   const item=menu.find(main=>main.name===node?.dataset.main);
+   if(!item)throw Error('菜單已更新，請重新選擇。');
+   const index=Number(node.dataset.index);
+   const line={main:item.name,qty:index<0?1:rows[index]?.qty||1,choices:item.groups.flatMap((group,i)=>[...node.querySelectorAll('[data-choice-group="'+i+'"] input:checked')].map(input=>({group:group.name,item:input.value,kind:group.kind})))};
+   validateLine(line,menu);
+   if(index>=0)rows.splice(index,1);
+   const same=rows.find(current=>variantKey(current)===variantKey(line));
+   if(same){if(same.qty+line.qty>99)throw Error('單一組合最多 99 份。');same.qty+=line.qty;}else rows.push(line);
+   node.innerHTML='';
+  }else if(selected){
+   if(action==='draft-plus'&&selected.qty>=99)throw Error('單一組合最多 99 份。');
+   selected.qty+=action==='draft-plus'?1:-1;
+   if(!selected.qty)rows.splice(Number(value),1);
+  }
+  renderDraft(form,rows);return;
  }
  if(action==='edit-order-reminder'){
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
@@ -578,8 +690,7 @@ export async function roomAction(action,value,fields) {
   if(roomState?.status!=='ordering')return;
   const order=content.orders?.find(x=>x.id===value&&ownsOrder(x));
   if(value&&!order)return;
-  const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
-  modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}${orderReminderDisplay(roomState.orderReminder)}<label>點餐內容<textarea name="text" maxlength="400" required>${e(order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);return;
+  showOrder(order);return;
  }
  if(action==='copy-event-form'){
   if(active!==value||roomState?.type!=='event'||!roomState.shop||!member)return;
@@ -674,7 +785,7 @@ export async function roomAction(action,value,fields) {
    await f.updateDoc(root(key),{status:'deleting'});
   }
   // Keep the current administrator until the final batch so an interrupted deletion can resume.
-  const paths=children.concat(['claims','members']);
+  const paths=children.concat(['claims','members','orderLocks']);
   const collections=await Promise.all(paths.map(name=>f.getDocsFromServer(f.collection(db,'rooms',key,name))));
   for(const [index,snapshot] of collections.entries()){
    const docs=snapshot.docs.filter(doc=>paths[index]!=='members'||doc.id!==uid);
@@ -711,7 +822,9 @@ export async function roomAction(action,value,fields) {
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))throw Error('請以主揪身分開啟活動。');
   const lines=menuLines(fields.items);
   if(lines.length>200||lines.some(line=>line.length>120)||lines.join('\n').length>12000)throw Error('最多 200 個品項，每行最多 120 字，合計最多 12,000 字。');
-  await f.updateDoc(root(value),{menuItems:lines.join('\n')});
+  const options=fields.options.trim();
+  menuConfig(lines.join('\n'),options,true);
+  await f.updateDoc(root(value),{menuItems:lines.join('\n'),orderOptions:options});
   if(active===value)close();notify('品項已儲存');return;
  }
  if(action==='create-room'||action==='copy-event'){
@@ -719,7 +832,7 @@ export async function roomAction(action,value,fields) {
   const name=required(fields.name,'名稱'),nick=required(isCopy?member?.nick:fields.nick,'暱稱');
   const key=id(),code=id(),type=!isCopy&&value==='list'?'list':'event',mode=fields.mode==='read'?'read':'edit';
   const when=fields.when?.replace('T',' ')||'';
-  let shop='',photos=[],menuItems='';
+  let shop='',photos=[],menuItems='',orderOptions='';
   if(isCopy){
    if(active!==value||roomState?.type!=='event')throw Error('請重新開啟原本的活動。');
    const [source,menuDocs]=await Promise.all([
@@ -729,12 +842,12 @@ export async function roomAction(action,value,fields) {
    const original=source.data();
    if(active!==value||original?.type!=='event'||!original.shop)throw Error('找不到原本的餐廳。');
    shop=original.shop;
-   menuItems=original.menuItems||'';
+   menuItems=original.menuItems||'';orderOptions=original.orderOptions||'';
    photos=[original.menu,...menuDocs.docs.map(doc=>doc.data().photo)].filter(Boolean).slice(0,menuSlots.length);
   }
   const status=isCopy?'ordering':type==='list'?'list':'voting';
   const batch=f.writeBatch(db);
-  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop,...(menuItems?{menuItems}:{}),...(action==='copy-event'&&fields.orderReminder?.trim()?{orderReminder:fields.orderReminder.trim()}:{}),...(type==='event'&&fields.roster?.trim()?{roster:rosterText(fields.roster)}:{})});
+  batch.set(root(key),{owner:uid,name,when,type,status,winner:'',menu:'',shop,...(menuItems?{menuItems}:{}),...(orderOptions?{orderOptions}:{}),...(action==='copy-event'&&fields.orderReminder?.trim()?{orderReminder:fields.orderReminder.trim()}:{}),...(type==='event'&&fields.roster?.trim()?{roster:rosterText(fields.roster)}:{})});
   batch.set(f.doc(db,'invites',key),{name,mode});
   batch.set(own(key),{nick,role:'admin'});
   batch.set(recovery(code),{room:key,owner:uid});
@@ -957,16 +1070,50 @@ export async function roomAction(action,value,fields) {
   if(room!==active||roomState?.status!=='ordering')throw Error('活動已切換或點餐已截止。');
   const order=content.orders?.find(x=>x.id===orderId&&ownsOrder(x));
   if(orderId&&!order)throw Error('找不到你可以編輯的點單。');
-  const ref=child('orders',orderId||id());
-  if(action==='delete-order'){
-   if(confirm('移除這筆點單？'))await f.deleteDoc(ref);
-   return;
+  const orderKey=orderId||id(),ref=child('orders',orderKey);
+  const deleting=action==='delete-order';
+  if(deleting&&!confirm('移除這筆點單？'))return;
+  if(!deleting&&activeOrderForm()?.querySelector('[data-order-config]')?.firstElementChild)throw Error('有一個品項還在選附餐，請先加入點單或取消。');
+  const next=deleting?[]:orderLines(fields.lines);
+  const nick=deleting?'':required(fields.nick,'用餐人名'),manual=deleting?'':fields.text.trim();
+  if(!deleting&&!next.length&&!manual)throw Error('請選擇品項或填寫餐點。');
+  const structured=Boolean(order?.lines)||next.length>0;
+  if(!structured){
+   if(deleting)await f.deleteDoc(ref);
+   else{
+    const expected=rosterNames(roomState.roster);
+    if(expected.length&&!expected.includes(nick)&&order?.nick!==nick)throw Error('名單已更新，請重新選擇姓名。');
+    const data={nick,text:manual};
+    if(!order||order.author)data.author=uid;
+    await f.setDoc(ref,data);
+   }
+  }else{
+   const lines=JSON.stringify(next);
+   const text=[...next.map(line=>variantLabel(line)+' ×'+line.qty),manual].filter(Boolean).join('\n');
+   if(lines.length>12000||text.length>5000||next.length>60)throw Error('這筆點單太長，請拆成兩筆。');
+   const lock=f.doc(db,'rooms',room,'orderLocks','current');
+   await f.runTransaction(db,async tx=>{
+    const [roomSnap,,oldSnap]=await Promise.all([tx.get(root(room)),tx.get(lock),tx.get(ref)]);
+    const current=roomSnap.data(), prior=oldSnap.data();
+    if(current?.status!=='ordering')throw Error('點餐已截止。');
+    if(orderId&&!prior)throw Error('找不到原本的點單。');
+    if(!deleting){
+     const expected=rosterNames(current.roster);
+     if(expected.length&&!expected.includes(nick)&&prior?.nick!==nick)throw Error('名單已更新，請重新選擇姓名。');
+     const menu=currentMenu(current),previous=orderLines(prior?.lines);
+     for(const line of next){
+      if(!previous.some(old=>variantKey(old)===variantKey(line)&&old.qty>=line.qty))validateLine(line,menu);
+     }
+     // Every structured change advances the same lock; Firebase retries if a concurrent submit commits first.
+     const all=await f.getDocsFromServer(f.collection(db,'rooms',room,'orders'));
+     checkStock(menu,all.docs.map(doc=>doc.data()),previous,next);
+    }
+    tx.set(lock,{nonce:id(),order:orderKey,author:uid});
+    if(deleting)tx.delete(ref);
+    else tx.set(ref,{nick,text,manual,lines,author:uid});
+   });
   }
-  const data={nick:required(fields.nick,'用餐人名'),text:required(fields.text,'點餐內容')};
-  const expected=rosterNames(roomState.roster);
-  if(expected.length&&!expected.includes(data.nick)&&order?.nick!==data.nick)throw Error('名單已更新，請重新選擇姓名。');
-  if(!order||order.author)data.author=uid;
-  await f.setDoc(ref,data);
-  if(active===room)close();notify('已儲存點單');return;
+  if(!deleting&&active===room)close();
+  notify(deleting?'已移除點單':'已儲存點單');return;
  }
 }
