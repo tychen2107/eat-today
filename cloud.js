@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.31';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.32';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.31';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.32';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -11,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.31',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.32',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -504,6 +504,46 @@ function showItemTotals(key) {
  modal(title('按品項看')+btn('複製統整結果','copy-order-totals')+section('套餐／口味明細',variants,true)+section('主餐統計',mains)+section('附餐統計',sides)+
   (manual.length?`<section class="card"><h3>手填點單</h3>${manual.map(order=>`<p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>`).join('')}</section>`:''));
 }
+function renderMenuEditor(node,{mains,groups}) {
+ node.innerHTML=`<div class="between"><h3>主餐</h3>${btn('＋ 新增主餐','menu-add-main')}</div>
+ ${mains.length?'':'<p class="sub">先新增品項，例如雞腿飯或波霸紅茶拿鐵。</p>'}
+ ${mains.map((main,i)=>`<fieldset data-editor-main class="store-checks card"><legend>主餐 ${i+1}</legend>
+ <label>品項名稱<input data-name maxlength="120" required value="${e(main.name)}"></label>
+ <label>限量（留空不限量）<input data-limit type="number" min="0" max="10000" step="1" value="${e(main.limit??'')}"></label>
+ ${groups.length?`<details><summary>適用選項 · ${main.groups.length} 組</summary><div class="row">${groups.map((group,g)=>`<label class="check"><input data-group-index="${g}" type="checkbox"${main.groups.includes(g)?' checked':''}><span data-group-label="${g}">${e(group.name||'選項 '+(g+1))}</span></label>`).join('')}</div></details>`:''}
+ ${btn('移除主餐','menu-remove-main',i,'danger')}</fieldset>`).join('')}
+ <div class="between"><h3>附餐及口味</h3>${btn('＋ 新增選項組','menu-add-group')}</div>
+ <div class="row">${btn('＋ 甜度／冰塊','insert-order-group','drink')}${btn('＋ 飯量','insert-order-group','rice')}${btn('＋ 配餐／飲料','insert-order-group','combo')}</div>
+ ${groups.map((group,i)=>`<fieldset data-editor-group class="store-checks card"><legend>選項組 ${i+1}</legend>
+ <label>選項名稱<input data-name maxlength="50" required value="${e(group.name)}" placeholder="例如飲料"></label>
+ <label>類型<select data-kind><option${group.kind==='附餐'?' selected':''}>附餐</option><option${group.kind==='口味'?' selected':''}>口味</option></select></label>
+ <div class="split"><label>最少選幾項<input data-min type="number" min="0" max="8" required value="${e(group.min)}"></label>
+ <label>最多選幾項<input data-max type="number" min="1" max="8" required value="${e(group.max)}"></label></div>
+ <label>可點選的內容（每行一個）<textarea data-choices rows="3" required placeholder="可樂&#10;紅茶">${e(group.choices.join('\n'))}</textarea></label>
+ ${btn('移除選項組','menu-remove-group',i,'danger')}</fieldset>`).join('')}`;
+}
+function readMenuEditor(node) {
+ const val=(row,field)=>row.querySelector('[data-'+field+']').value.trim();
+ return {
+  mains:[...node.querySelectorAll('[data-editor-main]')].map(row=>({name:val(row,'name'),limit:val(row,'limit'),groups:[...row.querySelectorAll('[data-group-index]:checked')].map(input=>Number(input.dataset.groupIndex))})),
+  groups:[...node.querySelectorAll('[data-editor-group]')].map(row=>({name:val(row,'name'),kind:val(row,'kind'),min:val(row,'min'),max:val(row,'max'),choices:menuLines(val(row,'choices'))}))
+ };
+}
+function serializeMenuEditor({mains,groups}) {
+ if(mains.some(main=>!main.name||/[|｜]/.test(main.name))||groups.some(group=>!group.name||/[|｜、,，]/.test(group.name)||group.choices.some(choice=>choice.startsWith('#'))))throw Error('請填寫名稱，名稱中請勿使用分隔符號。');
+ const items=mains.map(main=>[main.name,main.limit,main.groups.map(i=>groups[i].name).join('、')||'-'].join('｜')).join('\n');
+ const options=groups.flatMap(group=>['#'+[group.name,group.min,group.max,group.kind].join('｜'),...group.choices]).join('\n');
+ if(mains.length>200||items.length>12000||options.length>12000)throw Error('最多 200 個主餐，菜單文字過長請分批整理。');
+ menuConfig(items,options,true);
+ return {menuItems:items,orderOptions:options};
+}
+document.addEventListener('input',event=>{
+ const group=event.target.closest?.('[data-editor-group]');
+ if(!group||!event.target.matches('[data-name]'))return;
+ const editor=group.closest('[data-menu-editor]');
+ const index=[...editor.querySelectorAll('[data-editor-group]')].indexOf(group);
+ for(const label of editor.querySelectorAll('[data-group-label="'+index+'"]'))label.textContent=event.target.value.trim()||'選項 '+(index+1);
+});
 const activeOrderForm=()=>document.querySelector('form[data-form="order-form"]');
 function renderDraft(form,rows) {
  form.elements.lines.value=JSON.stringify(rows);
@@ -620,10 +660,32 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='edit-menu-items'){
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))return;
-  modal(title('編輯品項')+`<form data-form="save-menu-items" data-id="${e(value)}"><label>主餐（每行一項；限量寫「大麥克｜4」）<textarea name="items" maxlength="12000" rows="7" placeholder="雞腿飯">${e(roomState.menuItems||'')}</textarea></label>
-  <div class="row">${btn('＋ 甜度／冰塊','insert-order-group','drink')}${btn('＋ 飯量','insert-order-group','rice')}${btn('＋ 配餐／飲料','insert-order-group','combo')}</div>
-  <label>附餐及口味選項<textarea name="options" maxlength="12000" rows="8" placeholder="#附餐｜1｜1">${e(roomState.orderOptions||'')}</textarea></label>
-  <details><summary>填寫方式</summary><p>組標題寫「#名稱｜最少｜最多」，接著每行一個選項。甜度、冰塊、飯量等組別可在標題加「｜口味」。預設所有主餐會用到這些組，若要指定可寫「大麥克｜4｜配餐、飲料」，不用選附餐可寫「大麥克｜4｜-」。</p></details><button class="primary">儲存品項</button></form>`);return;
+  const groups=menuConfig('選項預覽',roomState.orderOptions)[0].groups;
+  const mains=currentMenu().map(item=>({...item,groups:item.groups.map(group=>groups.findIndex(x=>x.name===group.name))}));
+  modal(title('編輯菜單')+`<form data-form="save-menu-items" data-id="${e(value)}"><div data-menu-editor></div><button class="primary">儲存菜單</button></form>`);
+  renderMenuEditor(document.querySelector('[data-menu-editor]'),{mains,groups});return;
+ }
+ if(['menu-add-main','menu-remove-main','menu-add-group','menu-remove-group','insert-order-group'].includes(action)){
+  const editor=document.querySelector('[data-menu-editor]');if(!editor)return;
+  const draft=readMenuEditor(editor),index=Number(value);
+  if(action==='menu-add-main')draft.mains.push({name:'',limit:'',groups:draft.groups.map((_,i)=>i)});
+  if(action==='menu-remove-main')draft.mains.splice(index,1);
+  if(action==='menu-remove-group'){
+   draft.groups.splice(index,1);
+   for(const main of draft.mains)main.groups=main.groups.filter(i=>i!==index).map(i=>i>index?i-1:i);
+  }
+  const append=group=>{
+   if(draft.groups.some(x=>x.name===group.name&&group.name))return;
+   if(draft.groups.length>=12)throw Error('最多可新增 12 組選項。');
+   const index=draft.groups.push(group)-1;
+   for(const main of draft.mains)main.groups.push(index);
+  };
+  if(action==='menu-add-group')append({name:'',kind:'附餐',min:'1',max:'1',choices:[]});
+  if(action==='insert-order-group'){
+   const presets={drink:[['甜度','口味',['無糖','微糖','半糖','正常糖']],['冰塊','口味',['去冰','微冰','少冰','正常冰']]],rice:[['飯量','口味',['正常','飯少','飯多']]],combo:[['配餐','附餐',['薯條','雞塊']],['飲料','附餐',['可樂','紅茶']]]};
+   for(const [name,kind,choices] of presets[value]||[])append({name,kind,choices,min:'1',max:'1'});
+  }
+  renderMenuEditor(editor,draft);return;
  }
  if(action==='order-totals'){showItemTotals(value);return;}
  if(action==='copy-order-totals'){await copyOrders(true);return;}
@@ -634,19 +696,6 @@ export async function roomAction(action,value,fields) {
   const menu=currentMenu();validateLine(group.line,menu);
   checkStock(menu,content.orders||[],[],[{...group.line,qty:1}]);
   showOrder(null,group.line);return;
- }
- if(action==='insert-order-group'){
-  const field=document.querySelector('form[data-form="save-menu-items"] textarea[name="options"]');
-  if(!field)return;
-  const templates={drink:['#甜度｜1｜1｜口味','無糖','微糖','半糖','正常糖','#冰塊｜1｜1｜口味','去冰','微冰','少冰','正常冰'],rice:['#飯量｜1｜1｜口味','正常','飯少','飯多'],combo:['#配餐｜1｜1','薯條','雞塊','#飲料｜1｜1','可樂','紅茶']};
-  const lines=templates[value];if(!lines)return;
-  const existing=field.value.split(/\r?\n/);
-  let skip=false;
-  for(const line of lines){
-   if(line.startsWith('#'))skip=existing.some(old=>old.trim().split(/[|｜]/)[0]===line.split('｜')[0]);
-   if(!skip)existing.push(line);
-  }
-  field.value=existing.filter(Boolean).join('\n');return;
  }
  if(['configure-order-main','apply-order-main','cancel-order-config','draft-minus','draft-plus','draft-edit'].includes(action)){
   const form=activeOrderForm();if(!form||roomState?.status!=='ordering')return;
@@ -820,11 +869,9 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='save-menu-items'){
   if(active!==value||roomState?.type!=='event'||member?.role!=='admin'||!['ordering','closed'].includes(roomState.status))throw Error('請以主揪身分開啟活動。');
-  const lines=menuLines(fields.items);
-  if(lines.length>200||lines.some(line=>line.length>120)||lines.join('\n').length>12000)throw Error('最多 200 個品項，每行最多 120 字，合計最多 12,000 字。');
-  const options=fields.options.trim();
-  menuConfig(lines.join('\n'),options,true);
-  await f.updateDoc(root(value),{menuItems:lines.join('\n'),orderOptions:options});
+  const editor=document.querySelector('[data-menu-editor]');
+  if(!editor||editor.closest('form')?.dataset.id!==value)throw Error('請重新開啟菜單。');
+  await f.updateDoc(root(value),serializeMenuEditor(readMenuEditor(editor)));
   if(active===value)close();notify('品項已儲存');return;
  }
  if(action==='create-room'||action==='copy-event'){
