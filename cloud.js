@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.35';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.36';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.35';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.36';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -11,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.35',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.36',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -485,7 +485,7 @@ function menuPicker() {
  }).join('')}</div><div data-order-config></div></section>`;
 }
 function peopleLabel(group) {
- return [...group.people].map(([name,qty])=>name+' ×'+qty).join('、');
+ return [...group.people].map(([name,qty])=>qty===1?name:name+' ×'+qty).join('、');
 }
 function stockWarnings(room,orders,isAdmin) {
  if(!isAdmin)return '';

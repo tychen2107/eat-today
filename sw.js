@@ -1,6 +1,6 @@
-const CACHE='eat-today-1.0.35';
-const assets=['./','./index.html','./style.css','./app.js?v=1.0.35','./cloud.js?v=1.0.35','./ordering.js?v=1.0.35','./shared-list.css?v=1.0.35','./firebase-config.js','./manifest.webmanifest?v=1.0.35',
- ...['bento','dessert','snack','bar','title','button'].map(x=>'./'+x+'.webp'),'./banquet.webp?v=1.0.35','./icon-food-large-192.png','./icon-food-large-512.png','./icon-food-full-maskable-512.png','./eat-today-favicon-48.png'];
+const CACHE='eat-today-1.0.36';
+const assets=['./','./index.html','./style.css','./app.js?v=1.0.36','./cloud.js?v=1.0.36','./ordering.js?v=1.0.36','./shared-list.css?v=1.0.36','./firebase-config.js','./manifest.webmanifest?v=1.0.36',
+ ...['bento','dessert','snack','bar','title','button'].map(x=>'./'+x+'.webp'),'./banquet.webp?v=1.0.36','./icon-food-large-192.png','./icon-food-large-512.png','./icon-food-full-maskable-512.png','./eat-today-favicon-48.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
 self.addEventListener('fetch',event=>{
