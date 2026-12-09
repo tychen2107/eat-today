@@ -1,4 +1,4 @@
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.33';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.34';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -119,7 +119,7 @@ export function mapURL(value) {
  return '';
 }
 export const maps = (store)=>`<a class="plain" href="${e(mapURL(store.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(store.name))}" target="_blank" rel="noopener noreferrer">在 Google Maps 開啟</a>`;
-const themeImage=theme=>theme+'.webp'+(theme==='banquet'?'?v=1.0.33':'');
+const themeImage=theme=>theme+'.webp'+(theme==='banquet'?'?v=1.0.34':'');
 function themesUI() {
  return `<div class="themes">${Object.entries(themes).map(([name,[label]])=>`<button data-action="theme" data-value="${name}" class="chip ${name===data.theme?'on':''}"><img alt="" src="${themeImage(name)}">${label}</button>`).join('')}</div>`;
 }

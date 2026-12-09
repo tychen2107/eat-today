@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.33';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.34';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.33';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.34';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -11,7 +11,7 @@ let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=fal
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
-sharedStyles.href=new URL('./shared-list.css?v=1.0.33',import.meta.url).href;
+sharedStyles.href=new URL('./shared-list.css?v=1.0.34',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
  if(event.target.name==='category-choice'&&event.target.form){
@@ -301,13 +301,13 @@ export function roomsView(type,key) {
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
  return `<div class="card"><div class="between"><h2>${e(r.name)}</h2>${btn('返回','room-back','','plain')}</div>
  <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}${r.type==='list'?btn('退出清單','leave-list',key,'danger'):''}</div></div>
- ${picked?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
+ ${picked&&(!r.shop||r.shop===picked.name)?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
  ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${btn('應填名單','edit-event-roster',key)}${btn('刪除活動','delete-event',key,'danger')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
  ${r.status==='voting'||r.status==='chosen'?btn('開放點餐','menu-form') : ''}
  ${r.status==='ordering'?btn('截止點餐','finish-orders','','danger'):''}</div>`:''}
  ${r.status==='ordering'||r.status==='closed'||r.status==='cancelled'?`<section class="card"><div class="menu-section-heading"><h2>${r.status==='cancelled'?'活動已取消':r.status==='closed'?'點餐已截止':'看菜單・填點餐'}</h2>${canEditMenus?btn(editingMenus?'完成':'編輯','toggle-menu-edit',key):''}</div><p>${e(r.shop)}</p>
- <div class="event-menu-strip" aria-label="菜單照片">${menus.map((menu,i)=>`<div class="menu-tile"><button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>
- ${canEditMenus&&editingMenus&&r.status!=='cancelled'?`<div class="row menu-photo-actions">${btn('換照片','edit-menu-photo',menu.id)}${btn('刪除','delete-menu-photo',menu.id,'danger')}</div>`:''}</div>`).join('')}</div>
+ ${menus.length?`<div class="event-menu-strip" aria-label="菜單照片">${menus.map((menu,i)=>`<div class="menu-tile"><button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>
+ ${canEditMenus&&editingMenus&&r.status!=='cancelled'?`<div class="row menu-photo-actions">${btn('換照片','edit-menu-photo',menu.id)}${btn('刪除','delete-menu-photo',menu.id,'danger')}</div>`:''}</div>`).join('')}</div>`:textMenuPreview(r)}
  <div class="row menu-room-actions">${canEditMenus&&editingMenus&&r.status!=='cancelled'&&menus.length<5?btn('新增菜單照片','edit-menu-photo'):''}
  ${isAdmin&&['ordering','closed'].includes(r.status)?btn('點餐提醒','edit-order-reminder',key):''}
  ${isAdmin&&['ordering','closed'].includes(r.status)?btn('編輯品項','edit-menu-items',key):''}
@@ -466,6 +466,15 @@ function currentMenu(room=roomState) {
  catch{return [];}
 }
 const usedMains=()=>countMains((content.orders||[]).flatMap(order=>orderLines(order.lines)));
+function textMenuPreview(room) {
+ const mains=currentMenu(room);
+ if(!mains.length)return '';
+ const groups=new Map(mains.flatMap(main=>main.groups).map(group=>[group.name,group]));
+ return `<section class="card" aria-label="文字菜單">
+ <h3>文字菜單</h3><ul>${mains.map(main=>`<li><b>${e(main.name)}</b>${main.groups.length?`<br><small>${e(main.groups.map(group=>group.name).join('・'))}</small>`:''}</li>`).join('')}</ul>
+ ${[...groups.values()].map(group=>`<p><b>${e(group.name)}</b>　${e(group.choices.join('、'))}</p>`).join('')}
+ </section>`;
+}
 function menuPicker() {
  const items=currentMenu(),used=usedMains();
  if(!items.length)return '';
@@ -613,7 +622,7 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='event-info'){
   if(roomState?.type!=='event'||member?.role!=='admin')return;
-  modal(title('編輯揪吃')+`<form data-form="save-event-info" data-id="${e(active)}"><label>活動名稱<input name="name" maxlength="80" required value="${e(roomState.name)}"></label><label>日期與時間（台灣時間）<input name="when" type="datetime-local" value="${e((roomState.when||'').replace(' ','T'))}"></label><button class="primary">儲存</button></form>`);return;
+  modal(title('編輯揪吃')+`<form data-form="save-event-info" data-id="${e(active)}"><label>活動名稱<input name="name" maxlength="80" required value="${e(roomState.name)}"></label>${(['ordering','closed'].includes(roomState.status)||(roomState.status==='cancelled'&&roomState.shop))?`<label>店名<input name="shop" maxlength="80" required value="${e(roomState.shop||'')}"></label>`:''}<label>日期與時間（台灣時間）<input name="when" type="datetime-local" value="${e((roomState.when||'').replace(' ','T'))}"></label><button class="primary">儲存</button></form>`);return;
  }
  if(action==='edit-option'){
   const option=content.options?.find(x=>x.id===value);
@@ -1006,7 +1015,8 @@ export async function roomAction(action,value,fields) {
   }
   const name=required(fields.name,'活動名稱'),when=fields.when.replace('T',' ');
   const batch=f.writeBatch(db);
-  batch.update(root(room),{name,when});
+  const shop=fields.shop===undefined?{}:{shop:required(fields.shop,'店名')};
+  batch.update(root(room),{name,when,...shop});
   if(name!==roomState.name)batch.update(f.doc(db,'invites',room),{name});
   await batch.commit();if(active===room)close();return;
  }
