@@ -65,6 +65,8 @@ export function checkStock(menu, orders, previous, next) {
   if(increase>0&&(used.get(item.name)||0)+increase>item.limit)invalid(item.name+' 剩 '+Math.max(0,item.limit-(used.get(item.name)||0))+' 份，請調整數量。');
  }
 }
+export const NO_MEAL='今天不吃';
+export const isNoMeal=order=>typeof order?.text==='string'&&order.text.trim()===NO_MEAL&&!orderLines(order.lines).length;
 export function totals(orders) {
  const variants=new Map(), mains=new Map(), sides=new Map(), manual=[];
  const add=(map,key,label,order,line)=>{
@@ -74,6 +76,7 @@ export function totals(orders) {
   group.people.set(order.nick,(group.people.get(order.nick)||0)+line.qty);
  };
  for(const order of orders){
+  if(isNoMeal(order))continue;
   const items=orderLines(order.lines);
   const text=order.lines?order.manual:order.text;
   if(text)manual.push({nick:order.nick,text});

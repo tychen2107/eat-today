@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals} from './ordering.js?v=1.0.36';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.37';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.36';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.37';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -211,7 +211,7 @@ function orderSummary(room,orders) {
  return [...header,'',...orders.map((order,index)=>`${index+1}. ${order.nick}：${order.text}`)].join('\n');
 }
 async function copyOrders(byItem=false) {
- const orders=content.orders||[];
+ const orders=(content.orders||[]).filter(order=>!isNoMeal(order));
  if(roomState?.type!=='event'||!orders.length)return;
  const text=byItem?itemSummary(roomState,orders):orderSummary(roomState,orders);
  try{await navigator.clipboard.writeText(text);notify('已複製點餐名單');}
@@ -284,6 +284,7 @@ export function roomsView(type,key) {
  const r=roomState, isAdmin=r.owner===myUid || member?.role==='admin';
  if(r.status==='deleting')return `<div class="card"><h2>${e(r.name)}</h2><p>這場活動正在刪除。</p><div class="row">${btn('返回','room-back')}${isAdmin?btn('繼續刪除','delete-event',key,'danger'):''}</div></div>`;
  const options=content.options||[],orders=content.orders||[];
+ const eatingOrders=orders.filter(order=>!isNoMeal(order));
  const candidateIds=new Set(options.map(option=>option.id));
  const votes=(content.votes||[]).filter(vote=>candidateIds.has(vote.option));
  const categories=[...new Set(options.map(categoryOf).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
@@ -314,7 +315,7 @@ export function roomsView(type,key) {
  ${r.type==='event'&&r.shop?btn('複製開新團','copy-event-form',key):''}
  ${canEditMenus&&editingMenus&&menus.length&&['closed','cancelled'].includes(r.status)?btn('清除菜單照片','clear-room-menus',key,'danger'):''}
  ${r.status==='ordering'?btn('＋ 新增點餐','edit-order','','primary'):''}</div>
- <div class="menu-section-heading"><h3>點餐名單 · 按人看</h3>${orders.length?btn('複製點餐名單','copy-orders'):''}</div>${rosterProgress(r,orders)}${stockWarnings(r,orders,isAdmin)}${orders.length?btn('按品項看','order-totals',key):''}${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
+ <div class="menu-section-heading"><h3>點餐名單 · 按人看</h3>${eatingOrders.length?btn('複製點餐名單','copy-orders'):''}</div>${isAdmin?rosterProgress(r,orders):''}${stockWarnings(r,orders,isAdmin)}${eatingOrders.length?btn('按品項看','order-totals',key):''}${orders.map(order=>`<div class="row event-order"><p class="order"><b>${e(order.nick)}</b>　${e(order.text)}</p>${r.status==='ordering'&&ownsOrder(order)?btn('編輯','edit-order',order.id)+btn('移除','delete-order',order.id,'danger'):''}</div>`).join('')||'<p>還沒有人點餐。</p>'}</section>`:''}
  ${r.type==='list'?`
  ${canAdd?`<div class="row shared-tools">${btn('＋ 加店','option-form','','primary')}${btn('匯入共同清單','shared-import-form',key)}${btn('管理分類','manage-categories',key)}</div>`:''}
  <div class="shared-filters">
@@ -428,12 +429,18 @@ function rosterFields(current='') {
  <label>帶入常用名單<select data-roster-template><option value="">選擇常用名單</option>${Object.entries(commonRosters()).map(([key,list])=>`<option value="${e(key)}">${e(list.name)}</option>`).join('')}</select></label>
  <label>當次名單（每行一人，留空可自由填單）<textarea name="roster" rows="5" maxlength="6200">${e(current)}</textarea></label></details>`;
 }
+function rosterReply(room,orders) {
+ const names=rosterNames(room.roster);
+ const diners=new Set(orders.filter(order=>!isNoMeal(order)).map(order=>order.nick.trim()));
+ const skipped=new Set(orders.filter(isNoMeal).map(order=>order.nick.trim()));
+ return {names,ordered:names.filter(name=>diners.has(name)),notEating:names.filter(name=>!diners.has(name)&&skipped.has(name)),pending:names.filter(name=>!diners.has(name)&&!skipped.has(name))};
+}
 function rosterProgress(room,orders) {
- const names=rosterNames(room.roster),submitted=new Set(orders.map(order=>order.nick.trim()));
+ const {names,ordered,notEating,pending}=rosterReply(room,orders);
  if(!names.length)return '';
- const pending=names.filter(name=>!submitted.has(name));
- return `<details><summary>已填 ${names.length-pending.length}／${names.length} 人</summary>
- <p>${pending.length?'尚未填單：'+pending.map(e).join('、'):'全部填寫完成'}</p></details>`;
+ return `<details open><summary>已回覆 ${ordered.length+notEating.length}／${names.length} 人</summary>
+ <p>已點餐：${ordered.length} 人</p><p>今天不吃：${notEating.length} 人${notEating.length?' · '+notEating.map(e).join('、'):''}</p>
+ <p>${pending.length?'尚未回覆（'+pending.length+' 人）：'+pending.map(e).join('、'):'名單上的人都已回覆'}</p></details>`;
 }
 function orderNameInput(nick,order) {
  const names=rosterNames(roomState?.roster);
@@ -572,11 +579,18 @@ function configureMain(form,item,previous,index=-1) {
 function showOrder(order,follow) {
  const nick=order?.nick??((content.orders||[]).some(ownsOrder)?'':member.nick);
  const draft=order?orderLines(order.lines):follow?[{...follow,qty:1}]:[];
- modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}${menuPicker()}${orderReminderDisplay(roomState.orderReminder)}
- <input type="hidden" name="lines"><div data-order-draft></div><label>手填餐點／備註<textarea name="text" maxlength="400">${e(order?.lines?order.manual||'':order?.text||'')}</textarea></label><button class="primary">儲存點單</button></form>`);
+ const skipping=Boolean(order&&isNoMeal(order));
+ modal(title(order?'編輯點餐':'新增點餐')+`<form data-form="order-form" data-id="${e(active+':'+(order?.id||''))}">${orderMenuPhotos()}${orderNameInput(nick,order)}<label class="order-choice"><input type="checkbox" name="optOut" value="1"${skipping?' checked':''}><span>今天不吃</span></label><div data-meal-fields${skipping?' hidden':''}>${menuPicker()}${orderReminderDisplay(roomState.orderReminder)}
+ <input type="hidden" name="lines"><div data-order-draft></div><label>手填餐點／備註<textarea name="text" maxlength="400">${e(skipping?'':order?.lines?order.manual||'':order?.text||'')}</textarea></label></div><button class="primary" data-order-save>${skipping?'確認今天不吃':'儲存點單'}</button></form>`);
  const form=activeOrderForm();if(form)renderDraft(form,draft);
 }
 document.addEventListener('input',event=>{
+ if(event.target.name==='optOut'&&event.target.form?.matches('[data-form="order-form"]')){
+  const form=event.target.form, skipping=event.target.checked;
+  form.querySelector('[data-meal-fields]').hidden=skipping;
+  form.querySelector('[data-order-save]').textContent=skipping?'確認今天不吃':'儲存點單';
+  return;
+ }
  if(event.target.hasAttribute('data-roster-template')){
   const value=commonRosters()[event.target.value]?.names;
   if(value!==undefined){
@@ -1125,7 +1139,14 @@ export async function roomAction(action,value,fields) {
   await batch.commit();if(active===key)close();return;
  }
  if(action==='finish-orders'){
-  if(confirm('截止點餐？'))await f.updateDoc(root(active),{status:'closed'});
+  const key=active;
+  if(roomState?.type!=='event'||roomState.status!=='ordering'||!(roomState.owner===myUid||member?.role==='admin'))return;
+  const snapshot=await f.getDocsFromServer(f.collection(db,'rooms',key,'orders'));
+  if(active!==key||roomState?.status!=='ordering')throw Error('活動已切換或已截止。');
+  const {pending}=rosterReply(roomState,snapshot.docs.map(doc=>doc.data()));
+  const message=pending.length?`仍有 ${pending.length} 人尚未回覆：${pending.slice(0,12).join('、')}${pending.length>12?' 等':''}。
+仍要截止點餐嗎？`:'截止點餐？';
+  if(confirm(message))await f.updateDoc(root(key),{status:'closed'});
   return;
  }
  if(action==='order-form'||action==='delete-order'){
@@ -1136,9 +1157,14 @@ export async function roomAction(action,value,fields) {
   const orderKey=orderId||id(),ref=child('orders',orderKey);
   const deleting=action==='delete-order';
   if(deleting&&!confirm('移除這筆點單？'))return;
-  if(!deleting&&activeOrderForm()?.querySelector('[data-order-config]')?.firstElementChild)throw Error('有一個品項還在選附餐，請先加入點單或取消。');
-  const next=deleting?[]:orderLines(fields.lines);
-  const nick=deleting?'':required(fields.nick,'用餐人名'),manual=deleting?'':fields.text.trim();
+  const skipping=!deleting&&fields.optOut==='1';
+  if(!deleting&&!skipping&&activeOrderForm()?.querySelector('[data-order-config]')?.firstElementChild)throw Error('有一個品項還在選附餐，請先加入點單或取消。');
+  const draft=deleting?[]:orderLines(fields.lines);
+  const nick=deleting?'':required(fields.nick,'用餐人名');
+  const entered=deleting?'':(fields.text||'').trim();
+  if(skipping&&(draft.length||(entered&&entered!==NO_MEAL)||order&&!isNoMeal(order))&&!confirm('改成「今天不吃」？這筆點餐的品項和備註將移除。'))return;
+  const next=skipping?[]:draft;
+  const manual=skipping?NO_MEAL:entered;
   if(!deleting&&!next.length&&!manual)throw Error('請選擇品項或填寫餐點。');
   const structured=Boolean(order?.lines)||next.length>0;
   if(!structured){
@@ -1177,6 +1203,6 @@ export async function roomAction(action,value,fields) {
    });
   }
   if(!deleting&&active===room)close();
-  notify(deleting?'已移除點單':'已儲存點單');return;
+  notify(deleting?'已移除回覆':skipping?'已標記今天不吃':'已儲存點單');return;
  }
 }
