@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.37';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.38';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.37';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.38';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -305,6 +305,7 @@ export function roomsView(type,key) {
  ${picked&&(!r.shop||r.shop===picked.name)?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
  ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${btn('應填名單','edit-event-roster',key)}${btn('刪除活動','delete-event',key,'danger')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
  ${r.status==='voting'||r.status==='chosen'?btn('開放點餐','menu-form') : ''}
+ ${r.status==='closed'&&member?.role==='admin'?btn('重新開放點餐','reopen-orders',key,'primary'):''}
  ${r.status==='ordering'?btn('截止點餐','finish-orders','','danger'):''}</div>`:''}
  ${r.status==='ordering'||r.status==='closed'||r.status==='cancelled'?`<section class="card"><div class="menu-section-heading"><h2>${r.status==='cancelled'?'活動已取消':r.status==='closed'?'點餐已截止':'看菜單・填點餐'}</h2>${canEditMenus?btn(editingMenus?'完成':'編輯','toggle-menu-edit',key):''}</div><p>${e(r.shop)}</p>
  ${menus.length?`<div class="event-menu-strip" aria-label="菜單照片">${menus.map((menu,i)=>`<div class="menu-tile"><button class="plain menu-preview" data-action="zoom-menu" data-value="${e(menu.id)}"><img class="menu-photo" alt="放大菜單第 ${i+1} 張" src="${e(menu.photo)}"></button>
@@ -1137,6 +1138,23 @@ export async function roomAction(action,value,fields) {
   batch.update(root(key),{status:'ordering',shop,orderReminder:(fields.orderReminder||'').trim()});
   for(const {slot,photo} of photos)batch.set(f.doc(db,'rooms',key,'menus',slot),{photo});
   await batch.commit();if(active===key)close();return;
+ }
+ if(action==='reopen-orders'){
+  const key=value;
+  if(active!==key||roomState?.type!=='event'||roomState.status!=='closed'||member?.role!=='admin')return;
+  if(!confirm('重新開放這一場的點餐？原本的訂單、名單和菜單都會保留。'))return;
+  try {
+   await f.runTransaction(db,async tx=>{
+    const ref=root(key), snap=await tx.get(ref), current=snap.data();
+    if(current?.type!=='event'||current.status!=='closed')throw Error('活動狀態已變更，請回到活動確認。');
+    tx.update(ref,{status:'ordering'});
+   });
+  }catch(error){
+   if(error.code==='permission-denied')throw Error('無法重開點餐，請確認主揪身分與 Firestore 規則。');
+   throw error;
+  }
+  if(active===key)notify('已重新開放這場點餐');
+  return;
  }
  if(action==='finish-orders'){
   const key=active;

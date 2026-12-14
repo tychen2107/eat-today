@@ -1,5 +1,5 @@
-const CACHE='eat-today-1.0.37';
-const assets=['./','./index.html','./style.css','./app.js?v=1.0.37','./cloud.js?v=1.0.37','./ordering.js?v=1.0.37','./shared-list.css?v=1.0.36','./firebase-config.js','./manifest.webmanifest?v=1.0.36',
+const CACHE='eat-today-1.0.38';
+const assets=['./','./index.html','./style.css','./app.js?v=1.0.38','./cloud.js?v=1.0.38','./ordering.js?v=1.0.38','./shared-list.css?v=1.0.36','./firebase-config.js','./manifest.webmanifest?v=1.0.36',
  ...['bento','dessert','snack','bar','title','button'].map(x=>'./'+x+'.webp'),'./banquet.webp?v=1.0.36','./icon-food-large-192.png','./icon-food-large-512.png','./icon-food-full-maskable-512.png','./eat-today-favicon-48.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting())));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('eat-today-')&&key!==CACHE).map(key=>caches.delete(key)))).then(()=>self.clients.claim())));
