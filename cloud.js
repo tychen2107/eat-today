@@ -1,7 +1,7 @@
-import {parseRestaurantNote} from './restaurant-links.js?v=1.0.43';
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.43';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.45';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.45';
 import {firebaseConfig} from './firebase-config.js';
-import {clearRestaurantDraft, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.43';
+import {clearRestaurantDraft, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.45';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -405,7 +405,7 @@ function categoryManager(key) {
  }).join('')||'<p class="empty">還沒有分類。新增或編輯店家時可以新增分類。</p>'));
 }
 function optionForm() {
- modal(title('加入店家')+`<form data-form="add-option" data-id="${e(active)}" >${roomState?.type==='list'?restaurantLinkFields():''}<label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
+ modal(title('加入店家')+`<form data-form="add-option" data-id="${e(active)}" >${roomState?.type==='list'?restaurantLinkFields('',(content.options||[]).filter(option=>option.author===myUid)):''}<label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
 }
 function required(value,label) {
  const clean=value?.trim();

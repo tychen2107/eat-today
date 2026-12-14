@@ -1,5 +1,5 @@
-import {readRestaurantShare, instagramPost, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.43';
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.43';
+import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.45';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.45';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -234,32 +234,67 @@ function list() {
  (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類、區域或備註" aria-label="搜尋店家" value="${e(search)}">${chips(['全部',...data.categories],category||'全部','category')}${personalRegionFilters()}<div class="row">${btn('管理分類','personal-categories')}${category?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
 }
 const linkDraftKey='eat-today-link-drafts-1';
+function rawLinkDrafts(){
+ try{const list=JSON.parse(localStorage.getItem(linkDraftKey)||'[]');return Array.isArray(list)?list.filter(x=>typeof x?.url==='string'&&typeof x?.raw==='string'):[];}
+ catch{return [];}
+}
+function storeLinkDrafts(list){localStorage.setItem(linkDraftKey,JSON.stringify(list));}
+function savedDraftIdentities(storesToCheck){
+ return new Set((storesToCheck||[]).map(store=>restaurantDraftIdentity(parseRestaurantNote(store?.note).source?.url)).filter(Boolean));
+}
+function alreadyInPersonalList(url){
+ const identity=restaurantDraftIdentity(url);
+ return !!identity&&savedDraftIdentities(data.stores).has(identity);
+}
 function linkDrafts(){
- try { const list=JSON.parse(localStorage.getItem(linkDraftKey)||'[]'); return Array.isArray(list)?list.filter(x=>typeof x?.url==='string'&&typeof x?.raw==='string'):[]; }
- catch { return []; }
+ const saved=savedDraftIdentities(data.stores), found=new Map();
+ for(const item of rawLinkDrafts()){
+  const identity=restaurantDraftIdentity(item.url);
+  if(!identity||saved.has(identity))continue;
+  const existing=found.get(identity);
+  if(!existing||item.raw.length>existing.raw.length)found.set(identity,{...item,identity});
+ }
+ return [...found.values()];
 }
 function saveLinkDraft(raw){
  const parsed=readRestaurantShare(raw);
  if(!parsed.source)throw Error('請貼 IG、Threads、Facebook 或 Google Maps 連結。');
+ const identity=restaurantDraftIdentity(parsed.source.url);
+ if(alreadyInPersonalList(parsed.source.url)){clearRestaurantDraft(parsed.source.url);return null;}
  const drafts=linkDrafts();
- const existing=drafts.find(x=>x.url===parsed.source.url);
+ const existing=drafts.find(item=>item.identity===identity);
  if(!existing&&drafts.length>=80)throw Error('待整理已有 80 筆，請先處理幾筆再收藏。');
- const item={url:parsed.source.url,raw:raw.slice(0,5000),name:parsed.name,kind:parsed.source.kind};
+ const item={url:parsed.source.url,raw:raw.slice(0,5000),name:parsed.name,kind:parsed.source.kind,identity};
  if(existing&&existing.raw.length>item.raw.length)item.raw=existing.raw,item.name=existing.name;
- localStorage.setItem(linkDraftKey,JSON.stringify([item,...drafts.filter(x=>x.url!==item.url)]));
+ storeLinkDrafts([item,...drafts.filter(x=>x.identity!==identity)]);
  return item;
 }
-export function clearRestaurantDraft(url){
- if(!url)return;
- const drafts=linkDrafts(), next=drafts.filter(x=>x.url!==url);
- if(next.length!==drafts.length)try{localStorage.setItem(linkDraftKey,JSON.stringify(next));}catch{}
+function removeDraftIdentities(ids){
+ if(!ids.size)return;
+ const drafts=rawLinkDrafts(), next=drafts.filter(item=>!ids.has(restaurantDraftIdentity(item.url)));
+ if(next.length!==drafts.length)try{storeLinkDrafts(next);}catch{}
 }
-const draftChoices=()=>'<option value="">選一筆待整理的連結</option>'+linkDrafts().map((x,i)=>`<option value="${i}">${e(x.name||x.kind+' 連結 '+(i+1))}</option>`).join('');
-export function restaurantLinkFields(saved=''){
+export function clearRestaurantDraft(url){
+ const identity=restaurantDraftIdentity(url);
+ if(identity)removeDraftIdentities(new Set([identity]));
+}
+const draftChoices=(drafts)=>'<option value="">選一筆待整理的連結</option>'+drafts.map((x,i)=>`<option value="${e(x.identity)}">${e(x.name||x.kind+' 連結 '+(i+1))}</option>`).join('');
+function draftSummary(drafts){return '從連結加店'+(drafts.length?' · '+drafts.length+' 筆待整理':'');}
+function refreshDraftControls(form,identity=form.elements.linkDraft.value){
+ const drafts=linkDrafts(),select=form.elements.linkDraft;
+ select.innerHTML=draftChoices(drafts);
+ select.value=drafts.some(item=>item.identity===identity)?identity:'';
+ select.closest('label').hidden=!drafts.length;
+ form.querySelector('.restaurant-link-box summary').textContent=draftSummary(drafts);
+}
+export function restaurantLinkFields(saved='',knownStores=[]){
  const {source,address}=parseRestaurantNote(saved);
- return `<details class="restaurant-link-box"${source||address?' open':''}><summary>從連結加店${linkDrafts().length?' · '+linkDrafts().length+' 筆待整理':''}</summary>
+ removeDraftIdentities(savedDraftIdentities(knownStores));
+ const drafts=linkDrafts();
+ return `<details class="restaurant-link-box"${source||address?' open':''}><summary>${draftSummary(drafts)}</summary>
+ <p class="sub">IG 免費自動辨識：同一網路每天最多查詢 5 次。無法辨識或額度用完時，可手動輸入店名和地址，或先收藏連結。</p>
  <label>連結或分享文字<textarea name="linkText" maxlength="5000" rows="2" placeholder="貼 IG、Threads、Facebook 或 Google Maps 連結。也可一起貼店名、地址。">${e(source?.url||'')}</textarea></label>
- <label data-restaurant-drafts${linkDrafts().length?'':' hidden'}>待整理連結<select name="linkDraft">${draftChoices()}</select></label>
+ <label data-restaurant-drafts${drafts.length?'':' hidden'}>待整理連結<select name="linkDraft">${draftChoices(drafts)}</select></label>
  <label>地址 <small>選填</small><input name="linkAddress" maxlength="160" value="${e(address)}" placeholder="有地址可以帶入 Google Maps"></label>
  <div class="row">${btn('帶入店家資料','restaurant-fill')}${btn('先收藏連結','restaurant-keep')}${btn('移除這筆暫存','restaurant-forget','','plain')}</div>
  <div data-ig-opt-in hidden><p>用 Microlink 讀公開 IG 介紹，只傳去掉追蹤參數的公開貼文網址，不傳帳號或清單。</p>${btn('允許並帶入 IG','restaurant-ig-enable')}</div>
@@ -292,12 +327,26 @@ function fillRestaurant(form,forceMap=false,resolved=null){
 }
 const igLookups=new WeakMap();
 const igConsentKey='eat-today-public-ig-microlink';
+const igResultKey='eat-today-ig-public-drafts-1';
 const igSessionResults=new Map();
+function saveIGResults(){
+ try{localStorage.setItem(igResultKey,JSON.stringify([...igSessionResults]));}catch{}
+}
+function loadIGResults(){
+ try{
+  const list=JSON.parse(localStorage.getItem(igResultKey)||'[]');
+  for(const pair of list.slice(-25)){
+   if(Array.isArray(pair)&&pair[1]?.expires>Date.now()&&typeof pair[1]?.name==='string'&&typeof pair[1]?.address==='string')igSessionResults.set(pair[0],pair[1]);
+  }
+ }catch{}
+}
+
 let igConsent=false;
 try{igConsent=localStorage.getItem(igConsentKey)==='yes';}catch{}
+if(igConsent)loadIGResults();
 function setIGConsent(form,allowed){
  igConsent=allowed;
- if(!allowed){clearIGLookup(form);igSessionResults.clear();}
+ if(!allowed){clearIGLookup(form);igSessionResults.clear();saveIGResults();}
  try{if(allowed)localStorage.setItem(igConsentKey,'yes');else localStorage.removeItem(igConsentKey);}catch{}
  fillRestaurant(form,true);
  scheduleIGLookup(form);
@@ -309,16 +358,17 @@ function clearIGLookup(form){
  if(last){clearTimeout(last.timer);last.controller.abort();igLookups.delete(form);}
 }
 function scheduleIGLookup(form,delay=0){
- clearIGLookup(form);
  const raw=form.elements.linkText.value, parsed=readRestaurantShare(raw);
+ if(igConsent&&igLookups.get(form)?.raw===raw)return;
+ clearIGLookup(form);
  const post=!parsed.ambiguous&&parsed.source?.kind==='IG'&&!(parsed.name&&parsed.address)&&!form.dataset.id?instagramPost(parsed.source.url):null;
  form.querySelector('[data-ig-opt-in]').hidden=!post||igConsent;
  form.querySelector('[data-ig-opt-out]').hidden=!post||!igConsent;
  if(!post||!igConsent)return;
  const key=post.kind+'/'+post.id;
  const cached=igSessionResults.get(key);
- if(cached){fillRestaurant(form,true,cached);return;}
- const state={controller:new AbortController()};
+ if(cached?.expires>Date.now()){fillRestaurant(form,true,cached);return;}
+ const state={raw,controller:new AbortController()};
  state.timer=setTimeout(async()=>{
   if(!form.isConnected||form.elements.linkText.value!==raw)return;
   restaurantFieldNotice(form,'正在讀取公開 IG 介紹…');
@@ -329,7 +379,7 @@ function scheduleIGLookup(form,delay=0){
    if(!current())return;
    if(result.status==='found'&&typeof result.name==='string'&&result.name.length>0&&result.name.length<=80&&typeof result.address==='string'&&result.address.length>0&&result.address.length<=160){
     if(igSessionResults.size>=25)igSessionResults.delete(igSessionResults.keys().next().value);
-    igSessionResults.set(key,result);fillRestaurant(form,true,result);return;
+    igSessionResults.set(key,{...result,expires:Date.now()+7*86400000});saveIGResults();fillRestaurant(form,true,result);return;
    }
    restaurantFieldNotice(form,result.status==='limit'?'IG 自動帶入暫時達到服務用量上限。可以先收藏原連結，稍後再試。':'這支 IG 貼文讀不到明確店名和地址。原連結可以先收藏，之後再整理。');
   }catch{if(current())restaurantFieldNotice(form,'目前讀不到這支 IG 貼文。可先收藏原連結，或貼上介紹文字。');}
@@ -423,12 +473,20 @@ const actions = {
  'restaurant-fill'(){const form=dialog.querySelector('form');if(form?.elements.linkText){fillRestaurant(form,true);scheduleIGLookup(form);}},
  'restaurant-ig-enable'(){const form=dialog.querySelector('form');if(form?.elements.linkText)setIGConsent(form,true);},
  'restaurant-ig-disable'(){const form=dialog.querySelector('form');if(form?.elements.linkText)setIGConsent(form,false);},
- 'restaurant-keep'(){const form=dialog.querySelector('form');if(!form?.elements.linkText)return;const kept=saveLinkDraft(form.elements.linkText.value);const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.value='0';select.closest('label').hidden=false;restaurantFieldNotice(form,'已先收藏在這台裝置。下次從「＋ 加店」就找得到。');notify('連結已收藏');},
- 'restaurant-forget'(){const form=dialog.querySelector('form');if(!form?.elements.linkText)return;
+ 'restaurant-keep'(){
+  const form=dialog.querySelector('form');
+  if(!form?.elements.linkText)return;
+  const kept=saveLinkDraft(form.elements.linkText.value);
+  refreshDraftControls(form,kept?.identity||'');
+  restaurantFieldNotice(form,kept?'已先收藏在這台裝置。下次從「＋ 加店」就找得到。':'這筆已存到個人清單，不會再列入待整理。');
+  if(kept)notify('連結已收藏');
+ },
+ 'restaurant-forget'(){
+  const form=dialog.querySelector('form');if(!form?.elements.linkText)return;
   const url=readRestaurantShare(form.elements.linkText.value).source?.url;
-  if(!url||!linkDrafts().some(draft=>draft.url===url)){restaurantFieldNotice(form,'這個連結還沒有收藏。');return;}
+  if(!url||!linkDrafts().some(draft=>draft.identity===restaurantDraftIdentity(url))){restaurantFieldNotice(form,'這個連結還沒有收藏。');return;}
   clearRestaurantDraft(url);
-  const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.closest('label').hidden=linkDrafts().length===0;
+  refreshDraftControls(form,'');
   restaurantFieldNotice(form,'已移除暫存。表單目前填的內容仍保留。');
  },
  store(value){storeForm(data.stores.find(x=>x.id===value));},
@@ -474,7 +532,7 @@ document.addEventListener('input',event=>{
 document.addEventListener('change',async event=>{
  const target=event.target,form=target.form;
  if(target.name==='linkDraft'&&target.value!==''&&form?.elements.linkText){
-  const draft=linkDrafts()[Number(target.value)];
+  const draft=linkDrafts().find(item=>item.identity===target.value);
   if(draft){form.elements.linkText.value=draft.raw;fillRestaurant(form,true);scheduleIGLookup(form);}return;
  }
  if(form?.dataset.form==='store'&&(target.hasAttribute('data-all-meals')||target.name==='meals')){
@@ -552,9 +610,9 @@ if(shareParams.has('shareTitle')||shareParams.has('shareText')||shareParams.has(
   fillRestaurant(form,true);
   if(readRestaurantShare(raw).source){
    try{
-    saveLinkDraft(raw);
-    const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.value='0';select.closest('label').hidden=false;
-    const status=form.querySelector('[data-link-status]');status.textContent+=' 原連結已先收藏。';
+    const kept=saveLinkDraft(raw);
+    refreshDraftControls(form,kept?.identity||'');
+    const status=form.querySelector('[data-link-status]');status.textContent+=kept?' 原連結已先收藏。':' 這筆已在個人清單，不會再列入待整理。';
    }catch(error){notify(error.message);}
   }
   scheduleIGLookup(form);

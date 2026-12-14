@@ -74,6 +74,13 @@ export function instagramPost(raw){
  }catch{return null;}
 }
 
+export function restaurantDraftIdentity(raw){
+ const link=supportedLink(raw);
+ if(!link)return '';
+ const post=link.kind==='IG'&&instagramPost(link.url);
+ // The shortcode identifies the post even across /p/, /reel/, signed share queries or trailing slash.
+ return post?'ig:'+post.id:link.url;
+}
 const entity = /&(#(?:x[0-9a-f]+|[0-9]+)|amp|lt|gt|quot|apos|nbsp);/gi;
 function plain(html) {
  const names={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '};
@@ -93,13 +100,22 @@ function captionDraft(html) {
  const caption=plain(tail.slice(0,end).replace(/<a\b[^>]*class=["']CaptionUsername["'][^>]*>[\s\S]*?<\/a\s*>/i,''));
  const lines=caption.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
  const names=lines.map(line=>line.match(/^(?:店名|餐廳名稱|店家名稱)\s*[:：]\s*(.{1,80})$/u)?.[1]?.trim()).filter(Boolean);
- const addresses=lines.map(line=>line.match(/(?:[\u4e00-\u9fff]{1,4}[縣市])[\u4e00-\u9fff]{1,5}(?:區|鄉|鎮|市)[^\r\n，。！!？?：:]{1,60}?(?:路|街|大道|巷|弄)[^\r\n，。！!？?：:]{0,40}?\d+(?:[-之]\d+)?號(?:之\d+)?(?:\d+樓)?/u)?.[0]).filter(Boolean);
+ const addressPattern=/(?:[\u4e00-\u9fff]{1,4}[縣市])[\u4e00-\u9fff]{1,5}(?:區|鄉|鎮|市)[^\r\n，。！!？?：:]{1,60}?(?:路|街|大道|巷|弄)[^\r\n，。！!？?：:]{0,40}?\d+(?:[-之]\d+)?號(?:之\d+)?(?:\d+樓)?/gu;
+ const occurrences=lines.flatMap((line,index)=>[...line.matchAll(addressPattern)].map(hit=>({value:hit[0],index})));
+ const addresses=occurrences.map(hit=>hit.value);
  const distinct=values=>[...new Set(values)];
  const address=distinct(addresses);
  const explicit=distinct(names);
  if(address.length!==1||explicit.length>1)return null;
  const head=lines[0]?.match(/^\s*[📍🏠🏪🍽️]*\s*([\p{Script=Han}\p{L}\p{N}・．&' ]{2,38}?(?:壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店))\s*(?:[-－—｜|]|$)/u)?.[1]?.trim();
- const name=explicit[0]||head||'';
+ const locationNames=distinct(occurrences.map(({index})=>{
+  const line=lines[index-1]||'';
+  const label=line.match(/^📍\s*([\p{L}\p{N}・．&'’（）()\s-]{2,50})$/u)?.[1]?.trim();
+  // A pin on its own could be a landmark or a category; require a short restaurant/branch label.
+  return label&&/(?:鐵板燒|壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|[\p{L}\p{N}]{2,}店)(?:$|[\p{L}\p{N} ・．&'’（）()\s-]{1,28}店$)/u.test(label)?label:'';
+ }).filter(Boolean));
+ if(locationNames.length>1)return null;
+ const name=explicit[0]||locationNames[0]||head||'';
  return name?{name,address:address[0]}:null;
 }
 
