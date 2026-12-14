@@ -12,7 +12,7 @@ export function supportedLink(raw){
   if(base){
    if(!url.pathname.replaceAll('/',''))return null;
    url.hash='';
-   for(const key of [...url.searchParams.keys()])if(/^(utm_.+|igsh(id)?|fbclid|mibextid|ref|refsrc)$/i.test(key))url.searchParams.delete(key);
+   for(const key of [...url.searchParams.keys()])if(/^(utm_.+|igsh(id)?|fbclid|mibextid|fqnt|ref|refsrc)$/i.test(key))url.searchParams.delete(key);
    return {url:url.href,kind:base.includes('instagram')?'IG':base.includes('threads')?'Threads':'Facebook'};
   }
   if(mapsHosts.includes(h)&&(['maps.app.goo.gl','maps.google.com','maps.google.com.tw'].includes(h)||/^\/maps(?:\/|$)/.test(url.pathname)))return {url:url.href,kind:'Google Maps'};
@@ -63,4 +63,58 @@ export function composeRestaurantNote(note,source,address,limit){
  const out=parts.join('\n');
  if(Array.from(out).length>limit)throw Error('備註、地址和來源連結合計太長，請縮短備註或換較短的分享連結。');
  return out;
+}
+
+export function instagramPost(raw){
+ try{
+  const u=new URL(raw);
+  if(u.protocol!=='https:'||!['www.instagram.com','instagram.com','m.instagram.com'].includes(u.hostname)||u.username||u.password||u.port)return null;
+  const match=u.pathname.match(/^\/(reel|reels|p)\/([A-Za-z0-9_-]{5,24})\/?$/);
+  return match?{kind:match[1]==='p'?'p':'reel',id:match[2]}:null;
+ }catch{return null;}
+}
+
+const entity = /&(#(?:x[0-9a-f]+|[0-9]+)|amp|lt|gt|quot|apos|nbsp);/gi;
+function plain(html) {
+ const names={amp:'&',lt:'<',gt:'>',quot:'"',apos:"'",nbsp:' '};
+ return html.replace(/<br\s*\/?\s*>/gi,'\n').replace(/<[^>]*>/g,'').replace(entity,(_,part)=>{
+  if(part[0]!=='#')return names[part.toLowerCase()]||'';
+  const hex=part[1]?.toLowerCase()==='x';
+  const n=Number.parseInt(part.slice(hex?2:1),hex?16:10);
+  return n>0&&n<=0x10ffff&&!(n>=0xd800&&n<=0xdfff)?String.fromCodePoint(n):'';
+ });
+}
+function captionDraft(html) {
+ const start=/<div\b[^>]*class=["']Caption["'][^>]*>/i.exec(html);
+ if(!start)return null;
+ const tail=html.slice(start.index+start[0].length);
+ const end=tail.search(/<div\b[^>]*class=["']CaptionComments["']|<\/div\s*>/i);
+ if(end<0||end>16000)return null;
+ const caption=plain(tail.slice(0,end).replace(/<a\b[^>]*class=["']CaptionUsername["'][^>]*>[\s\S]*?<\/a\s*>/i,''));
+ const lines=caption.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
+ const names=lines.map(line=>line.match(/^(?:店名|餐廳名稱|店家名稱)\s*[:：]\s*(.{1,80})$/u)?.[1]?.trim()).filter(Boolean);
+ const addresses=lines.map(line=>line.match(/(?:[\u4e00-\u9fff]{1,4}[縣市])[\u4e00-\u9fff]{1,5}(?:區|鄉|鎮|市)[^\r\n，。！!？?：:]{1,60}?(?:路|街|大道|巷|弄)[^\r\n，。！!？?：:]{0,40}?\d+(?:[-之]\d+)?號(?:之\d+)?(?:\d+樓)?/u)?.[0]).filter(Boolean);
+ const distinct=values=>[...new Set(values)];
+ const address=distinct(addresses);
+ const explicit=distinct(names);
+ if(address.length!==1||explicit.length>1)return null;
+ const head=lines[0]?.match(/^\s*[📍🏠🏪🍽️]*\s*([\p{Script=Han}\p{L}\p{N}・．&' ]{2,38}?(?:壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店))\s*(?:[-－—｜|]|$)/u)?.[1]?.trim();
+ const name=explicit[0]||head||'';
+ return name?{name,address:address[0]}:null;
+}
+
+// Only a canonical public post URL is sent. No IG account, sharing parameters, or app data.
+export async function resolvePublicIG(post,signal,network=fetch){
+ if(!post||!['p','reel'].includes(post.kind)||!/^[A-Za-z0-9_-]{5,24}$/.test(post.id))return {status:'not_clear'};
+ const url=new URL('https://api.microlink.io/');
+ url.searchParams.set('url','https://www.instagram.com/'+post.kind+'/'+post.id+'/embed/captioned/');
+ url.searchParams.set('data.caption.selector','.Caption');
+ url.searchParams.set('data.caption.attr','html');
+ const res=await network(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
+ if(res.status===429)return {status:'limit'};
+ if(!res.ok)throw Error('unavailable');
+ const result=await res.json(), html=result?.data?.caption;
+ if(result.status!=='success'||typeof html!=='string'||html.length>16000)return {status:'not_clear'};
+ const draft=captionDraft('<div class="Caption">'+html+'</div>');
+ return draft?{status:'found',...draft}:{status:'not_clear'};
 }
