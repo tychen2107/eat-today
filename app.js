@@ -1,4 +1,5 @@
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.39';
+import {readRestaurantShare, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.40';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.40';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -232,8 +233,74 @@ function list() {
  return `<div class="row">${btn('我的清單','list-mode','','chip '+(!shared?'on':''))}${btn('共享清單','list-mode','shared','chip '+(shared?'on':''))}</div>`+
  (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類、區域或備註" aria-label="搜尋店家" value="${e(search)}">${chips(['全部',...data.categories],category||'全部','category')}${personalRegionFilters()}<div class="row">${btn('管理分類','personal-categories')}${category?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
 }
+const linkDraftKey='eat-today-link-drafts-1';
+function linkDrafts(){
+ try { const list=JSON.parse(localStorage.getItem(linkDraftKey)||'[]'); return Array.isArray(list)?list.filter(x=>typeof x?.url==='string'&&typeof x?.raw==='string'):[]; }
+ catch { return []; }
+}
+function saveLinkDraft(raw){
+ const parsed=readRestaurantShare(raw);
+ if(!parsed.source)throw Error('請貼 IG、Threads、Facebook 或 Google Maps 連結。');
+ const drafts=linkDrafts();
+ const existing=drafts.find(x=>x.url===parsed.source.url);
+ if(!existing&&drafts.length>=80)throw Error('待整理已有 80 筆，請先處理幾筆再收藏。');
+ const item={url:parsed.source.url,raw:raw.slice(0,5000),name:parsed.name,kind:parsed.source.kind};
+ if(existing&&existing.raw.length>item.raw.length)item.raw=existing.raw,item.name=existing.name;
+ localStorage.setItem(linkDraftKey,JSON.stringify([item,...drafts.filter(x=>x.url!==item.url)]));
+ return item;
+}
+export function clearRestaurantDraft(url){
+ if(!url)return;
+ const drafts=linkDrafts(), next=drafts.filter(x=>x.url!==url);
+ if(next.length!==drafts.length)try{localStorage.setItem(linkDraftKey,JSON.stringify(next));}catch{}
+}
+const draftChoices=()=>'<option value="">選一筆待整理的連結</option>'+linkDrafts().map((x,i)=>`<option value="${i}">${e(x.name||x.kind+' 連結 '+(i+1))}</option>`).join('');
+export function restaurantLinkFields(saved=''){
+ const {source,address}=parseRestaurantNote(saved);
+ return `<details class="restaurant-link-box"${source||address?' open':''}><summary>從連結加店${linkDrafts().length?' · '+linkDrafts().length+' 筆待整理':''}</summary>
+ <label>連結或分享文字<textarea name="linkText" maxlength="5000" rows="2" placeholder="貼 IG、Threads、Facebook 或 Google Maps 連結。也可一起貼店名、地址。">${e(source?.url||'')}</textarea></label>
+ <label data-restaurant-drafts${linkDrafts().length?'':' hidden'}>待整理連結<select name="linkDraft">${draftChoices()}</select></label>
+ <label>地址 <small>選填</small><input name="linkAddress" maxlength="160" value="${e(address)}" placeholder="有地址可以帶入 Google Maps"></label>
+ <div class="row">${btn('帶入店家資料','restaurant-fill')}${btn('先收藏連結','restaurant-keep')}${btn('移除這筆暫存','restaurant-forget','','plain')}</div>
+ <p class="sub" data-link-status role="status">只有社群網址也能先收藏，等有空再填店名。</p></details>`;
+}
+function restaurantFieldNotice(form,message){form.querySelector('[data-link-status]').textContent=message;}
+function fillRestaurant(form,forceMap=false){
+ const fields=form.elements, candidate=readRestaurantShare(fields.linkText.value);
+ const nextSource=candidate.source?.url||'';
+ if(form.dataset.restaurantSource!==undefined&&form.dataset.restaurantSource!==nextSource){
+  for(const input of [fields.name,fields.linkAddress,fields.map]){
+   if(input.value===input.dataset.autoValue){input.value='';delete input.dataset.autoValue;}
+  }
+ }
+ form.dataset.restaurantSource=nextSource;
+ const set=(input,value)=>{
+  if(value && (!input.value||input.value===input.dataset.autoValue)){
+   input.value=value;input.dataset.autoValue=value;
+  }
+ };
+ if(candidate.ambiguous){
+  for(const input of [fields.name,fields.linkAddress,fields.map])if(input.value===input.dataset.autoValue){input.value='';delete input.dataset.autoValue;}
+ }else{set(fields.name,candidate.name);set(fields.linkAddress,candidate.address);}
+ const name=fields.name.value.trim(),address=fields.linkAddress.value.trim();
+ const map=candidate.map||(address?searchMap(name,address):'');
+ if(forceMap) set(fields.map,map);
+ restaurantFieldNotice(form,candidate.ambiguous?'看起來不只一家，請自己確認要存哪家。':(candidate.name||candidate.address||candidate.map)?'有辨認到資料，存之前再確認一下店名和分店。':candidate.source?'原連結會保留；只有網址，沒有足夠的店名或地址。':name||address?'可用已填的店名和地址產生地圖。':'請貼連結或附有店名、地址的分享文字。');
+}
+export function restaurantFormValues(fields,limit,fallbackSource=null){
+ const raw=String(fields.linkText||'').trim(),parsed=readRestaurantShare(raw);
+ const source=parsed.source||fallbackSource;
+ const address=String(fields.linkAddress||'').trim();
+ const map=String(fields.map||'').trim()||parsed.map||(address?searchMap(fields.name,address):'');
+ return {map,note:composeRestaurantNote(fields.note,source,address,limit),url:source?.url};
+}
+export function restaurantNoteDetails(value){
+ const {source,address}=parseRestaurantNote(value);
+ return `${address?'<p class="sub">地址：'+e(address)+'</p>':''}${source&&source.kind!=='Google Maps'?'<p><a href="'+e(source.url)+'" target="_blank" rel="noopener noreferrer">看原本的 '+e(source.kind)+' 介紹</a></p>':''}`;
+}
 function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',note:'',meals:[],categories:[]}) {
  modal(title(store.id?'編輯店家':'新增店家')+`<form data-form="store" data-id="${e(store.id)}">
+ ${restaurantLinkFields(store.note)}
  <label>店名<input name="name" required maxlength="80" value="${e(store.name)}"></label>
  <label>Google Maps 連結<input name="map" type="url" value="${e(store.map)}"></label>
  ${regionFields(store,data.stores)}
@@ -244,11 +311,11 @@ function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',not
  ${meals.map(item=>`<label class="check"><input type="checkbox" name="meals" value="${item}" ${store.meals.includes(item)?'checked':''}>${item}</label>`).join('')}</div></fieldset>
  <fieldset class="store-checks"><legend>分類</legend><div class="row">${uniqueSorted([...data.categories,...store.categories]).map(item=>`<label class="check"><input type="checkbox" name="categories" value="${e(item)}" ${store.categories.includes(item)?'checked':''}>${e(item)}</label>`).join('')}</div>
  <label>新增分類<input name="newCategory" maxlength="60" placeholder="例如 速食、港式"></label></fieldset>
- <label>私人備註<textarea name="note" maxlength="1000">${e(store.note)}</textarea></label><button class="primary">儲存</button></form>`);
+ <label>私人備註<textarea name="note" maxlength="1000">${e(parseRestaurantNote(store.note).note)}</textarea></label><button class="primary">儲存</button></form>`);
 }
 function detail(store) {
  const logs = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(title(store.name)+`<p>${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(store.note)}</p>${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
+ modal(title(store.name)+`<p>${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(parseRestaurantNote(store.note).note)}</p>${restaurantNoteDetails(store.note)}${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
 }
 function logForm(store,log) {
  modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
@@ -303,6 +370,15 @@ const actions = {
  'personal-remove-category'(value){if(confirm(`刪除「${value}」分類？店家會保留。`)){replacePersonalCategory(value,'');render();personalCategories();}},
  'new-category'(){modal(title('新增分類')+'<form data-form="category"><label>名稱<input name="name" maxlength="60" required></label><button class="primary">新增</button></form>');},
  'category-pick'(){resetDraw();Object.assign(filter,{category,city:personalCity,district:personalDistrict});navigate({page:'home',room:'',shared});return animatePick();},
+ 'restaurant-fill'(){const form=dialog.querySelector('form');if(form?.elements.linkText)fillRestaurant(form,true);},
+ 'restaurant-keep'(){const form=dialog.querySelector('form');if(!form?.elements.linkText)return;const kept=saveLinkDraft(form.elements.linkText.value);const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.value='0';select.closest('label').hidden=false;restaurantFieldNotice(form,'已先收藏在這台裝置。下次從「＋ 加店」就找得到。');notify('連結已收藏');},
+ 'restaurant-forget'(){const form=dialog.querySelector('form');if(!form?.elements.linkText)return;
+  const url=readRestaurantShare(form.elements.linkText.value).source?.url;
+  if(!url||!linkDrafts().some(draft=>draft.url===url)){restaurantFieldNotice(form,'這個連結還沒有收藏。');return;}
+  clearRestaurantDraft(url);
+  const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.closest('label').hidden=linkDrafts().length===0;
+  restaurantFieldNotice(form,'已移除暫存。表單目前填的內容仍保留。');
+ },
  store(value){storeForm(data.stores.find(x=>x.id===value));},
  'store-detail'(value){detail(data.stores.find(x=>x.id===value));},
  'delete-store'(value){if(confirm('刪除店家與相關用餐紀錄？')){save({...data,stores:data.stores.filter(x=>x.id!==value),history:data.history.filter(x=>x.store!==value)});close();render();}},
@@ -326,12 +402,29 @@ document.addEventListener('click',async event=>{
  finally{target.disabled=false;}
 });
 document.addEventListener('input',event=>{
+ if(event.target.name==='linkText'&&event.target.form)fillRestaurant(event.target.form,true);
+ if(['linkAddress','name','map'].includes(event.target.name)&&event.target.form?.elements.linkText){
+  const form=event.target.form,map=form.elements.map;
+  delete event.target.dataset.autoValue;
+  if(event.target.name!=='map'){
+   if(map.value&&map.value===map.dataset.autoValue){map.value='';delete map.dataset.autoValue;}
+   const {map:direct}=readRestaurantShare(form.elements.linkText.value);
+   const address=form.elements.linkAddress.value.trim();
+   if(!map.value&&(direct||address)){
+    map.value=direct||searchMap(form.elements.name.value,address);map.dataset.autoValue=map.value;
+   }
+  }
+ }
  if(event.target.id==='search'){
   search=event.target.value;document.querySelector('#store-cards').innerHTML=storeCards();
  }
 });
 document.addEventListener('change',async event=>{
  const target=event.target,form=target.form;
+ if(target.name==='linkDraft'&&target.value!==''&&form?.elements.linkText){
+  const draft=linkDrafts()[Number(target.value)];
+  if(draft){form.elements.linkText.value=draft.raw;fillRestaurant(form,true);}return;
+ }
  if(form?.dataset.form==='store'&&(target.hasAttribute('data-all-meals')||target.name==='meals')){
   const all=form.querySelector('[data-all-meals]'),inputs=[...form.querySelectorAll('[name=meals]')];
   if(target===all)inputs.forEach(input=>input.checked=all.checked);
@@ -372,12 +465,13 @@ document.addEventListener('submit',async event=>{
   case 'store': {
    const name=fields.name.trim();
    if(!name)throw Error('請填店名。');
-   if(fields.map && !mapURL(fields.map))throw Error('請貼上 Google Maps 連結。');
+   const link=restaurantFormValues(fields,1000);
+   if(link.map && !mapURL(link.map))throw Error('請貼上 Google Maps 連結。');
    const categories=[...new Set([...input.getAll('categories'),fields.newCategory?.trim()].filter(Boolean))];
-   const {city,district,price,rating,note}=fields;
+   const {city,district,price,rating}=fields;
    const old=data.stores.find(x=>x.id===form.dataset.id);
-   const store={id:old?.id||id(),name,map:fields.map,price,rating,note,minutes:old?.minutes??'',categories,meals:input.getAll('meals'),region:formatRegion({city,district})};
-   save({...data,stores:[...data.stores.filter(x=>x.id!==store.id),store],categories:[...new Set([...data.categories,...categories])]});break;
+   const store={id:old?.id||id(),name,map:link.map,price,rating,note:link.note,minutes:old?.minutes??'',categories,meals:input.getAll('meals'),region:formatRegion({city,district})};
+   save({...data,stores:[...data.stores.filter(x=>x.id!==store.id),store],categories:[...new Set([...data.categories,...categories])]});clearRestaurantDraft(link.url);break;
   }
   case 'meal-log': {
    const log={...fields,id:form.dataset.log||id(),store:form.dataset.id};
@@ -396,11 +490,22 @@ if(invite){
 render();
 const shareParams=new URL(location.href).searchParams;
 if(shareParams.has('shareTitle')||shareParams.has('shareText')||shareParams.has('shareUrl')){
- const shareText=shareParams.get('shareText')||'';
- const shareURL=[shareParams.get('shareUrl'),...(shareText.match(/https:\/\/[^\s]+/g)||[])].map(mapURL).find(Boolean);
- const name=(shareParams.get('shareTitle')||shareText.split(/https:\/\//)[0]).trim().slice(0,80);
+ const raw=[shareParams.get('shareTitle'),shareParams.get('shareText'),shareParams.get('shareUrl')].filter(Boolean).join('\n').slice(0,5000);
  navigate({page:'list',room:'',shared:false});
- storeForm({id:'',name,map:shareURL||'',price:'',minutes:'',rating:'',note:'',meals:[],categories:[]});
+ storeForm();
+ const form=dialog.querySelector('form');
+ if(form?.elements.linkText){
+  form.querySelector('.restaurant-link-box').open=true;
+  form.elements.linkText.value=raw;
+  fillRestaurant(form,true);
+  if(readRestaurantShare(raw).source){
+   try{
+    saveLinkDraft(raw);
+    const select=form.elements.linkDraft;select.innerHTML=draftChoices();select.value='0';select.closest('label').hidden=false;
+    const status=form.querySelector('[data-link-status]');status.textContent+=' 原連結已先收藏。';
+   }catch(error){notify(error.message);}
+  }
+ }
  const clean=new URL(location.href);
  for(const param of ['shareTitle','shareText','shareUrl'])clean.searchParams.delete(param);
  history.replaceState(history.state,'',clean);

@@ -1,6 +1,7 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.39';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.40';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.40';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.39';
+import {clearRestaurantDraft, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.40';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -244,7 +245,8 @@ function optionCard(option, votes, status, isAdmin, type) {
  const archived=shared&&option.disposition==='archive';
  const label=archived?'吃過就好':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
  const recommender=option.recommender??legacyField(option,'推薦人');
- const note=shared?option.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('區域：')&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):option.note;
+ const parsedNote=parseRestaurantNote(option.note);
+ const note=shared?parsedNote.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('區域：')&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):parsedNote.note;
  if(!shared){
   const selected=votes.find(vote=>vote.id===myUid)?.option===option.id;
   const count=votes.filter(vote=>vote.option===option.id).length;
@@ -260,6 +262,7 @@ function optionCard(option, votes, status, isAdmin, type) {
  <div class="shared-heading"><h3>${e(option.name)}</h3><a class="shared-map" href="${e(map)}" target="_blank" rel="noopener noreferrer" aria-label="在 Google Maps 開啟 ${e(option.name)}">地圖</a><span class="tag">${label}</span></div>
  ${category||recommender||region?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 收藏</small>`:''}${region?'<small>'+e(region)+'</small>':''}</div>`:''}
  ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}
+ ${restaurantNoteDetails(option.note)}
  ${review(option)?'<p><b>評論備註</b><br>'+e(review(option)).replace(/\n/g,'<br>')+'</p>':''}
  ${listEditor()?`<div class="row shared-actions">
  ${!archived?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
@@ -402,7 +405,7 @@ function categoryManager(key) {
  }).join('')||'<p class="empty">還沒有分類。新增或編輯店家時可以新增分類。</p>'));
 }
 function optionForm() {
- modal(title('加入店家')+`<form data-form="add-option"><label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
+ modal(title('加入店家')+`<form data-form="add-option" data-id="${e(active)}" >${roomState?.type==='list'?restaurantLinkFields():''}<label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
 }
 function required(value,label) {
  const clean=value?.trim();
@@ -1106,11 +1109,17 @@ export async function roomAction(action,value,fields) {
  if(action==='add-option'){
   const store=stores().find(item=>item.id===fields.source);
   const name=required(fields.name||store?.name,'店名');
-  const map=fields.map||store?.map||'';
-  if(map&&!mapURL(map))throw Error('請貼上 Google Maps 連結。');
-  const option={name,map,note:fields.note.trim(),author:uid};
-  if(roomState?.type==='list')Object.assign(option,{recommender:member.nick,category:categoryChoice(fields),region:formatRegion(fields)});
-  await f.setDoc(child('options',id()),option);close();return;
+  if(value!==active)throw Error('清單已切換，請重新開啟加店。');
+  const sharedList=roomState?.type==='list';
+  const input={...fields,name,map:fields.map||store?.map||''};
+  const linked=sharedList?restaurantFormValues(input,350,parseRestaurantNote(store?.note).source):{map:input.map,note:fields.note.trim()};
+  if(linked.map&&!mapURL(linked.map))throw Error('請貼上 Google Maps 連結。');
+  const option={name,map:linked.map,note:linked.note,author:uid};
+  if(sharedList)Object.assign(option,{recommender:member.nick,category:categoryChoice(fields),region:formatRegion(fields)});
+  if(!sharedList&&roomState?.status!=='voting')throw Error('投票已截止，不能提名。');
+  await f.setDoc(child('options',id()),option);
+  clearRestaurantDraft(linked.url);
+  if(active===value)close();return;
  }
  if(action==='remove-option'){
   if(confirm(roomState?.type==='event'?'移除這家候選店？原本投這家的成員可以重新投票。':'從共同清單移除這家店？'))await f.deleteDoc(child('options',value));
