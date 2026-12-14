@@ -1,6 +1,6 @@
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.38';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.39';
 import {firebaseConfig} from './firebase-config.js';
-import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.38';
+import {backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.39';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -8,6 +8,7 @@ let setup, subscriptions = [], active = '', roomState, member, inviteInfo, loadE
 const children = ['options','votes','orders','menus'];
 let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=false, lastSharedDraw='';
 
+let votePanelOverride=null;
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
@@ -88,7 +89,7 @@ function release() {
  subscriptions.forEach(stop=>stop());
  subscriptions=[];
  eatenFilter='all';categoryFilter='';cityFilter='';districtFilter='';
- editingMenus=false;sharedDrawBusy=false;lastSharedDraw='';
+ editingMenus=false;sharedDrawBusy=false;lastSharedDraw='';votePanelOverride=null;
  active='';roomState=null;member=null;inviteInfo=null;loadError='';content={};
 }
 async function watch(key,force=false) {
@@ -327,8 +328,27 @@ export function roomsView(type,key) {
  </div>`:''}
  <div class="row" aria-label="用餐狀態">${listFilters.map(([filter,label])=>btn(label,'shared-filter',filter,eatenFilter===filter?'primary':'light')).join('')}</div>
  ${eatenFilter==='archive'?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${visible.length} 家</span>${visible.length?btn('從這些店抽','draw-shared',key,'primary'):(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}</div>`}
- </div>`:canAdd?btn('＋ 提名店家','option-form','','primary'):''}
- ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||(r.type==='list'?'<p class="empty">這個篩選下沒有店家。</p>':'')}`;
+ </div>
+ ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||'<p class="empty">這個篩選下沒有店家。</p>'}`
+ :eventVotingPanel(visible,votes,r.status,isAdmin)}`;
+}
+function eventVotingPanel(options,votes,status,isAdmin){
+ const voting=status==='voting';
+ if(!voting&&!options.length)return '';
+ const mine=options.find(option=>option.id===votes.find(vote=>vote.id===myUid)?.option);
+ const expanded=votePanelOverride?.status===status?votePanelOverride.open:voting&&!mine;
+ const summary=voting?(mine?'已投：'+mine.name:'尚未投票'):'投票已結束';
+ const label=expanded?'收起投票':voting&&mine?'看票數／改票':voting?'展開投票':'看投票結果';
+ return `<section class="event-voting" aria-label="店家投票">
+  <div class="card event-voting-header">
+   <div class="event-voting-title"><h3>店家投票</h3><span class="sub">${e(summary)} · ${options.length} 家候選</span></div>
+   <div class="row event-voting-tools">
+    ${voting?btn('＋ 提名店家','option-form','','primary'):''}
+    ${options.length?`<button type="button" class="light" data-action="toggle-voting" aria-expanded="${expanded}" aria-controls="event-vote-options">${e(label)}</button>`:''}
+   </div>
+  </div>
+  ${options.length?`<div id="event-vote-options"${expanded?'':' hidden'}>${options.map(option=>optionCard(option,votes,status,isAdmin,'event')).join('')}</div>`:''}
+ </section>`;
 }
 async function menuImage(file) {
  if(!(file instanceof File)||!file.size)return '';
@@ -608,6 +628,14 @@ document.addEventListener('input',event=>{
  }
 });
 export async function roomAction(action,value,fields) {
+ if(action==='toggle-voting'){
+  const toggle=document.querySelector('[data-action="toggle-voting"]');
+  if(!toggle||roomState?.type!=='event')return;
+  votePanelOverride={status:roomState.status,open:toggle.getAttribute('aria-expanded')!=='true'};
+  refreshRooms();
+  document.querySelector('[data-action="toggle-voting"]')?.focus({preventScroll:true});
+  return;
+ }
  if(action==='menu-manager'){await menuManager();return;}
  if(action==='manager-clear-menus'){
   const ctx=await connect();
@@ -1088,7 +1116,17 @@ export async function roomAction(action,value,fields) {
   if(confirm(roomState?.type==='event'?'移除這家候選店？原本投這家的成員可以重新投票。':'從共同清單移除這家店？'))await f.deleteDoc(child('options',value));
   return;
  }
- if(action==='vote'){await f.setDoc(child('votes',uid),{option:value});notify('已投票');return;}
+ if(action==='vote'){
+  const key=active;
+  await f.setDoc(child('votes',uid),{option:value});
+  if(active===key&&roomState?.status==='voting'){
+   votePanelOverride={status:'voting',open:false};
+   refreshRooms();
+   document.querySelector('[data-action="toggle-voting"]')?.focus();
+   notify('已投票');
+  }
+  return;
+ }
  if(action==='winner'||action==='tiebreak'){
   const choices=value.split(',');
   if(!confirm('公布這次的店家？投票會截止。'))return;
