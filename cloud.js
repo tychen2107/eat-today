@@ -1,7 +1,7 @@
-import {parseRestaurantNote} from './restaurant-links.js?v=1.0.50';
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.50';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.51';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.51';
 import {firebaseConfig} from './firebase-config.js';
-import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.50';
+import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.51';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,6 +10,7 @@ const children = ['options','votes','orders','menus'];
 let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=false, lastSharedDraw='';
 
 let votePanelOverride=null;
+let ratingsState='idle',ratingsByOption=new Map();
 let drawLogOpen=false,drawLogState='idle',drawLog=[],drawShare;
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
@@ -93,6 +94,7 @@ function release() {
  eatenFilter='all';categoryFilter='';cityFilter='';districtFilter='';
  editingMenus=false;sharedDrawBusy=false;lastSharedDraw='';votePanelOverride=null;
  drawLogOpen=false;drawLogState='idle';drawLog=[];drawShare=undefined;
+ ratingsState='idle';ratingsByOption=new Map();
  active='';roomState=null;member=null;inviteInfo=null;loadError='';content={};
 }
 async function watch(key,force=false) {
@@ -118,7 +120,7 @@ async function watch(key,force=false) {
   subscriptions.push(f.onSnapshot(f.doc(db,'rooms',key),snap=>{
    if(active!==key)return;
    roomState=snap.data();
-   if(roomState){register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});followRoomType(key,roomState.type);}
+   if(roomState){register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});followRoomType(key,roomState.type);if(roomState.type==='list')watchRatings(key,ctx);}
    else{forgetRoom(key);loadError='這場活動已刪除。';}
    refreshRooms();
   },failure));
@@ -130,6 +132,32 @@ async function watch(key,force=false) {
    },failure));
   }
  }catch(error){if(active===key){loadError=error.message;refreshRooms();}}
+}
+const ratingID=(option,uid)=>option+'_'+uid;
+const validRating=score=>Number.isInteger(score)&&score>=1&&score<=5;
+function watchRatings(key,{f,db}){
+ if(active!==key||ratingsState!=='idle')return;
+ ratingsState='loading';
+ subscriptions.push(f.onSnapshot(f.collection(db,'rooms',key,'ratings'),snapshot=>{
+  if(active!==key)return;
+  const grouped=new Map();
+  for(const doc of snapshot.docs){
+   const {option,score}=doc.data();if(!token.test(option)||!validRating(score))continue;
+   const stats=grouped.get(option)||{total:0,count:0,mine:0};
+   stats.total+=score;stats.count++;
+   if(doc.id===ratingID(option,myUid))stats.mine=score;
+   grouped.set(option,stats);
+  }
+  ratingsByOption=grouped;ratingsState='ready';refreshRooms();
+ },()=>{
+  if(active!==key)return;
+  ratingsState='unavailable';refreshRooms();
+ }));
+}
+function sharedRating(option){
+ const stats=ratingsByOption.get(option.id);
+ const summary=ratingsState==='unavailable'?'暫時讀不到星等':ratingsState!=='ready'?'讀取星等中…':stats?.count?`★ ${(stats.total/stats.count).toFixed(1)}（${stats.count} 人）`:'還沒有人評分';
+ return `<div class="row shared-rating"><span class="sub">${summary}</span>${btn(stats?.mine?'我的評分：'+stats.mine+' 星':'評分','edit-shared-rating',option.id)}</div>`;
 }
 function watchDrawLog(key,ctx){
  if(active!==key||roomState?.type!=='list'||drawLogState!=='idle')return;
@@ -333,6 +361,7 @@ function optionCard(option, votes, status, isAdmin, type) {
  ${category||recommender||region?`<div class="shared-meta">${category?`<span class="tag">${e(category)}</span>`:''}${recommender?`<small>${e(recommender)} 收藏</small>`:''}${region?'<small>'+e(region)+'</small>':''}</div>`:''}
  ${note?'<p>'+e(note).replace(/\n/g,'<br>')+'</p>':''}
  ${restaurantNoteDetails(option.note)}
+ ${sharedRating(option)}
  ${review(option)?'<p><b>評論備註</b><br>'+e(review(option)).replace(/\n/g,'<br>')+'</p>':''}
  ${listEditor()?`<div class="row shared-actions">
  ${!archived?btn(eaten(option)?'標為未食':'標為已食','shared-eaten',option.id):''}
@@ -761,6 +790,21 @@ export async function roomAction(action,value,fields) {
   setTimeout(()=>URL.revokeObjectURL(a.href),30000);notify('圖片已下載，可在 LINE 傳送');
   return;
  }
+ if(action==='edit-shared-rating'){
+  const option=content.options?.find(item=>item.id===value);
+  if(!member||roomState?.type!=='list'||!option||!token.test(value))return;
+  const room=active,uid=myUid,{f,db}=await connect();
+  const snap=await f.getDocFromServer(f.doc(db,'rooms',room,'ratings',ratingID(value,uid)));
+  if(active!==room||!member)return;
+  const score=snap.exists()?snap.data().score:0;
+  modal(title('我的店家評分')+`<p><b>${e(option.name)}</b></p>
+   <form data-form="save-shared-rating" data-id="${e(room+':'+value)}">
+    <fieldset class="shared-stars"><legend>給這家店幾顆星？</legend>
+    <div class="row">${[1,2,3,4,5].map(n=>`<label class="check"><input type="radio" name="score" value="${n}"${n===score?' checked':''} required>${n} 星</label>`).join('')}</div></fieldset>
+    <div class="row"><button class="primary">儲存</button>${validRating(score)?btn('移除我的評分','remove-shared-rating',room+':'+value):''}</div>
+   </form>`);
+  return;
+ }
  if(action==='list-members'){
   if(active!==value||roomState?.type!=='list'||!member)return;
   modal(title('成員名單')+'<div id="members-list-content" aria-live="polite">載入中…</div>');
@@ -1151,6 +1195,20 @@ export async function roomAction(action,value,fields) {
   await batch.commit();
   localStorage.setItem('eat-today-recovery-'+key,code);
   close();await watch(key,true);editRoom(key);return;
+ }
+ if(['save-shared-rating','remove-shared-rating'].includes(action)){
+  const [room,option]=value.split(':');
+  if(active!==room||roomState?.type!=='list'||!member||!token.test(option)||!content.options?.some(item=>item.id===option))throw Error('請重新開啟這家店。');
+  const ref=f.doc(db,'rooms',room,'ratings',ratingID(option,uid));
+  if(action==='remove-shared-rating'){
+   await f.deleteDoc(ref);
+  }else{
+   const score=Number(fields.score);
+   if(!validRating(score))throw Error('請選 1～5 星。');
+   await f.setDoc(ref,{option,score});
+  }
+  if(active===room){close();notify(action==='remove-shared-rating'?'已移除你的評分':'評分已儲存');}
+  return;
  }
  if(action==='save-draw-plan'){
   const [room,draw]=value.split(':');
