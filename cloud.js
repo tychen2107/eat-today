@@ -1,7 +1,7 @@
-import {parseRestaurantNote} from './restaurant-links.js?v=1.0.45';
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.45';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.50';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.50';
 import {firebaseConfig} from './firebase-config.js';
-import {clearRestaurantDraft, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.45';
+import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.50';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -10,6 +10,7 @@ const children = ['options','votes','orders','menus'];
 let content = {}, eventIndexLoaded=false, editingMenus=false, sharedDrawBusy=false, lastSharedDraw='';
 
 let votePanelOverride=null;
+let drawLogOpen=false,drawLogState='idle',drawLog=[],drawShare;
 let eatenFilter = 'all', categoryFilter = '', cityFilter = '', districtFilter = '';
 const sharedStyles=document.createElement('link');
 sharedStyles.rel='stylesheet';
@@ -91,6 +92,7 @@ function release() {
  subscriptions=[];
  eatenFilter='all';categoryFilter='';cityFilter='';districtFilter='';
  editingMenus=false;sharedDrawBusy=false;lastSharedDraw='';votePanelOverride=null;
+ drawLogOpen=false;drawLogState='idle';drawLog=[];drawShare=undefined;
  active='';roomState=null;member=null;inviteInfo=null;loadError='';content={};
 }
 async function watch(key,force=false) {
@@ -116,7 +118,7 @@ async function watch(key,force=false) {
   subscriptions.push(f.onSnapshot(f.doc(db,'rooms',key),snap=>{
    if(active!==key)return;
    roomState=snap.data();
-   if(roomState)register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});
+   if(roomState){register(key,{name:roomState.name,type:roomState.type,status:roomState.status,when:roomState.when});followRoomType(key,roomState.type);}
    else{forgetRoom(key);loadError='這場活動已刪除。';}
    refreshRooms();
   },failure));
@@ -128,6 +130,63 @@ async function watch(key,force=false) {
    },failure));
   }
  }catch(error){if(active===key){loadError=error.message;refreshRooms();}}
+}
+function watchDrawLog(key,ctx){
+ if(active!==key||roomState?.type!=='list'||drawLogState!=='idle')return;
+ const {f,db}=ctx;
+ drawLogState='loading';
+ const entries=f.query(f.collection(db,'rooms',key,'drawLog'),f.orderBy('at','desc'),f.limit(20));
+ subscriptions.push(f.onSnapshot(entries,snapshot=>{
+  if(active!==key)return;
+  drawLog=snapshot.docs.map(doc=>({...doc.data(),id:doc.id}));
+  drawLogState='ready';if(drawLogOpen)refreshRooms();
+ },()=>{
+  if(active!==key)return;
+  drawLogState='unavailable';if(drawLogOpen)refreshRooms();
+ }));
+}
+const drawTime=new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function drawPlanSummary(entry){
+ return entry.when||entry.reserved?`<br><small>${entry.when?'約 '+e(entry.when):'未填時間'}${entry.reserved?' · 已訂位':''}</small>`:'';
+}
+function drawLogPanel(key){
+ return `<section class="card" aria-label="共同清單抽選紀錄">${btn(drawLogOpen?'收起最近抽到':'最近抽到','toggle-draw-log',key)}
+ ${drawLogOpen?`<div class="draw-log"><p class="sub">最近 20 筆 · 台灣時間</p>${drawLogState==='loading'?'<p class="sub">正在讀取抽選紀錄…</p>':drawLogState==='unavailable'?'<p class="sub">暫時讀不到抽選紀錄。</p>':drawLog.length?`<ul>${drawLog.map(entry=>`<li><strong>${e(entry.name)}</strong><br><small>${e(entry.nick)} 抽的 · ${entry.at?.toDate?e(drawTime.format(entry.at.toDate())):'同步中'}</small>${drawPlanSummary(entry)}<div class="row">${btn('分享卡片','share-draw-plan',entry.id)}${listEditor()?btn('約時間／訂位','edit-draw-plan',entry.id):''}</div></li>`).join('')}</ul>`:'<p class="sub">還沒有抽選紀錄。</p>'}</div>`:''}</section>`;
+}
+function shareDrawCard(entry){
+ const option=content.options?.find(item=>item.id===entry.option);
+ const map=mapURL(option?.map)||'https://www.google.com/maps/search/?api=1&query='+encodeURIComponent([entry.name,option&&regionLabel(option)].filter(Boolean).join(' '));
+ const details=[entry.when?'約 '+entry.when:'',entry.reserved?'已訂位':''].filter(Boolean);
+ const canvas=document.createElement('canvas');
+ canvas.width=960;
+ const ctx=canvas.getContext('2d');
+ const font=(size,weight)=>weight+' '+size+'px system-ui, sans-serif';
+ ctx.font=font(65,750);
+ const lines=[];let line='';
+ for(const char of entry.name){
+  if(line&&ctx.measureText(line+char).width>730){lines.push(line);line='';}
+  line+=char;
+ }
+ if(line)lines.push(line);
+ canvas.height=350+lines.length*82+details.length*53;
+ ctx.fillStyle='#f5e5c6';ctx.fillRect(0,0,canvas.width,canvas.height);
+ ctx.fillStyle='#fffaf0';ctx.beginPath();ctx.roundRect(36,36,888,canvas.height-72,42);ctx.fill();
+ ctx.lineWidth=3;ctx.strokeStyle='#dcc198';ctx.stroke();
+ ctx.fillStyle='#98392e';ctx.font=font(36,700);ctx.fillText('今天抽到',94,130);
+ ctx.fillRect(94,153,110,4);
+ ctx.fillStyle='#36241a';ctx.font=font(65,750);
+ lines.forEach((value,i)=>ctx.fillText(value,94,239+i*82));
+ ctx.font=font(34,500);ctx.fillStyle='#624c3b';
+ details.forEach((value,i)=>ctx.fillText(value,94,246+lines.length*82+i*53));
+ ctx.fillStyle='#98392e';ctx.font=font(28,650);ctx.fillText('今天吃什麼',94,canvas.height-90);
+ const photo=new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+ drawShare={photo,map};
+ modal(title('分享抽選卡')+`<p class="sub">只分享這家店，不會附上共同清單。</p>
+  <div id="draw-card-preview"></div><div class="row">${btn('分享圖片','send-draw-card','','primary')}${btn('複製 Google Maps','copy-draw-map')}</div>
+  <label>Google Maps 連結<input id="draw-card-map" readonly value="${e(map)}"></label>`);
+ canvas.style.cssText='width:100%;height:auto;display:block;border-radius:14px';
+ canvas.setAttribute('role','img');canvas.setAttribute('aria-label',[entry.name,...details].join('，'));
+ document.querySelector('#draw-card-preview')?.append(canvas);
 }
 function eventDate(when) {
  return when?'日期 '+when:'日期未設定';
@@ -192,8 +251,10 @@ function review(option) {
 function listEditor() {
  return roomState?.type==='list' && ['admin','edit'].includes(member?.role);
 }
-const listFilters=[['all','全部'],['no','未食'],['yes','已食'],['again','可再吃'],['archive','吃過就好']];
+const listFilters=[['all','全部'],['no','未食'],['yes','已食'],['again','可再吃'],['archive','吃過就好'],['closed','已歇業']];
 function listMatches(option,filter) {
+ if(filter==='closed')return option.closed===true;
+ if(option.closed===true)return false;
  const disposition=option.disposition||'';
  if(filter==='archive')return disposition==='archive';
  if(disposition==='archive')return false;
@@ -224,7 +285,7 @@ async function copyOrders(byItem=false) {
 }
 async function drawShared(key) {
  if(active!==key||roomState?.type!=='list'||sharedDrawBusy)return;
- const pool=filteredSharedOptions(content.options||[]).filter(option=>option.disposition!=='archive');
+ const pool=filteredSharedOptions(content.options||[]).filter(option=>option.closed!==true&&option.disposition!=='archive');
  if(!pool.length){notify('目前沒有符合條件的店家');return;}
  const alternatives=pool.filter(option=>option.id!==lastSharedDraw);
  const choices=alternatives.length?alternatives:pool;
@@ -236,14 +297,23 @@ async function drawShared(key) {
   await playDrawReel(pool,reel);
   if(active!==key||!reel||document.getElementById('draw-reel')!==reel||!reel.closest('dialog')?.open)return;
   lastSharedDraw=winner.id;
+  const draft=id();
   modal(title('共同清單抽選')+`<h3>${e(winner.name)}</h3>${regionLabel(winner)?'<p>'+e(regionLabel(winner))+'</p>':''}
-  <div class="row">${maps(winner)}${btn('再抽一次','draw-shared',key,'primary')}</div>`);
+  <div class="row">${maps(winner)}${btn('再抽一次','draw-shared',key,'primary')}${btn('分享卡片','share-draw-result',winner.id)}${listEditor()?btn('標為已歇業','shared-toggle-closed',winner.id):''}<span data-draw-plan-slot="${draft}"></span></div>`);
+  const nick=member?.nick;
+  if(nick)void connect().then(({f,db})=>f.setDoc(f.doc(db,'rooms',key,'drawLog',draft),{
+   name:winner.name,nick,option:winner.id,at:f.serverTimestamp()
+  })).then(()=>{
+   if(active!==key||!listEditor())return;
+   const slot=document.querySelector('#dialog[open] [data-draw-plan-slot="'+draft+'"]');
+   if(slot)slot.innerHTML=btn('約時間／訂位','edit-draw-plan',draft);
+  }).catch(()=>notify('抽選已完成，但這次紀錄沒有同步。'));
  }finally{sharedDrawBusy=false;}
 }
 function optionCard(option, votes, status, isAdmin, type) {
  const shared=type==='list';
  const archived=shared&&option.disposition==='archive';
- const label=archived?'吃過就好':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
+ const label=shared&&option.closed===true?'已歇業':archived?'吃過就好':option.disposition==='again'?'可再吃':eaten(option)?'已食':'未食';
  const recommender=option.recommender??legacyField(option,'推薦人');
  const parsedNote=parseRestaurantNote(option.note);
  const note=shared?parsedNote.note.split('\n').filter(line=>line!=='已食'&&!line.startsWith('區域：')&&!line.startsWith('分類：')&&!line.startsWith('推薦人：')&&!line.startsWith('餐點備註：')).join('\n'):parsedNote.note;
@@ -269,6 +339,7 @@ function optionCard(option, votes, status, isAdmin, type) {
  ${eaten(option)&&!archived?btn(option.disposition==='again'?'取消可再吃':'可再吃','shared-again',option.id):''}
  ${eaten(option)?btn(archived?'移回已食':'吃過就好',archived?'shared-unarchive':'shared-archive',option.id):''}
  ${btn('編輯店家','edit-option',option.id)}
+ ${btn(option.closed===true?'恢復營業':'標為已歇業','shared-toggle-closed',option.id)}
  ${btn('編輯評論','shared-review-form',option.id)}
  ${!archived?btn('移除','remove-option',option.id,'danger'):''}
  </div>`:''}</article>`;
@@ -305,7 +376,7 @@ export function roomsView(type,key) {
  const canAdd=r.type==='list'?(isAdmin||member?.role==='edit'):r.status==='voting';
  const tied=options.filter(option=>votes.filter(vote=>vote.option===option.id).length===Math.max(0,...options.map(o=>votes.filter(v=>v.option===o.id).length)));
  return `<div class="card"><div class="between"><h2>${e(r.name)}</h2>${btn('返回','room-back','','plain')}</div>
- <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${isAdmin?btn('管理恢復碼','show-recovery',key):''}${r.type==='list'?btn('退出清單','leave-list',key,'danger'):''}</div></div>
+ <p>${r.type==='event'?e(eventDate(r.when))+'　':''}${e(member.nick)}</p><div class="row">${btn('分享邀請','share',key)}${r.type==='list'?btn('成員名單','list-members',key):''}${isAdmin?btn('管理恢復碼','show-recovery',key):''}${r.type==='list'?btn('退出清單','leave-list',key,'danger'):''}</div></div>
  ${picked&&(!r.shop||r.shop===picked.name)?`<div class="card"><h2>這次吃這家</h2><b>${e(picked.name)}</b>${maps(picked)}</div>`:''}
  ${r.type==='event'&&isAdmin?`<div class="row">${btn('編輯活動','event-info')}${btn('應填名單','edit-event-roster',key)}${btn('刪除活動','delete-event',key,'danger')}${!['closed','cancelled'].includes(r.status)?btn('取消活動','cancel-event','','danger'):''}${r.status==='voting'&&tied.length>1&&votes.length?btn('平票抽一家','tiebreak',tied.map(x=>x.id).join(',')):''}
  ${r.status==='voting'||r.status==='chosen'?btn('開放點餐','menu-form') : ''}
@@ -330,8 +401,9 @@ export function roomsView(type,key) {
  <select id="shared-district-filter" aria-label="行政區"><option value="">所有行政區</option>${districts.map(district=>`<option value="${e(district)}"${district===districtFilter?' selected':''}>${e(district)}</option>`).join('')}</select>
  </div>`:''}
  <div class="row" aria-label="用餐狀態">${listFilters.map(([filter,label])=>btn(label,'shared-filter',filter,eatenFilter===filter?'primary':'light')).join('')}</div>
- ${eatenFilter==='archive'?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${visible.length} 家</span>${visible.length?btn('從這些店抽','draw-shared',key,'primary'):(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}</div>`}
+ ${['archive','closed'].includes(eatenFilter)?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${visible.length} 家</span>${visible.length?btn('從這些店抽','draw-shared',key,'primary'):(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}</div>`}
  </div>
+ ${drawLogPanel(key)}
  ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||'<p class="empty">這個篩選下沒有店家。</p>'}`
  :eventVotingPanel(visible,votes,r.status,isAdmin)}`;
 }
@@ -405,7 +477,7 @@ function categoryManager(key) {
  }).join('')||'<p class="empty">還沒有分類。新增或編輯店家時可以新增分類。</p>'));
 }
 function optionForm() {
- modal(title('加入店家')+`<form data-form="add-option" data-id="${e(active)}" >${roomState?.type==='list'?restaurantLinkFields('',(content.options||[]).filter(option=>option.author===myUid)):''}<label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
+ modal(title('加入店家')+`<form data-form="add-option" data-id="${e(active)}" >${roomState?.type==='list'?restaurantLinkFields('',(content.options||[]).filter(option=>option.author===myUid)):''}<label>從我的清單挑選<select name="source"><option value="">手動輸入</option>${stores().filter(store=>store.closed!==true).map(store=>`<option value="${e(store.id)}">${e(store.name)}</option>`).join('')}</select></label><label>店名<input name="name" maxlength="80"></label><label>Google Maps 連結<input type="url" name="map"></label>${roomState?.type==='list'?sharedFields():''}<label>分享備註<textarea name="note" maxlength="350"></textarea></label><button class="primary">加入</button></form>`);
 }
 function required(value,label) {
  const clean=value?.trim();
@@ -656,6 +728,89 @@ export async function roomAction(action,value,fields) {
  if(action==='open-room'){eventIndexLoaded=false;editRoom(value);return;}
  if(action==='room-retry'){await watch(value,true);return;}
  if(action==='new-room'){roomForm(value);return;}
+ if(action==='share-draw-result'){
+  const winner=content.options?.find(item=>item.id===value);
+  if(roomState?.type==='list'&&winner)shareDrawCard({name:winner.name,option:winner.id});
+  return;
+ }
+ if(action==='share-draw-plan'){
+  if(roomState?.type!=='list'||!token.test(value))return;
+  const room=active,{f,db}=await connect();
+  const snap=await f.getDoc(f.doc(db,'rooms',room,'drawLog',value));
+  if(active!==room)return;
+  if(!snap.exists())throw Error('找不到這筆抽選紀錄。');
+  shareDrawCard(snap.data());return;
+ }
+ if(action==='copy-draw-map'){
+  if(!drawShare)return;
+  try{await navigator.clipboard.writeText(drawShare.map);notify('已複製 Google Maps');}
+  catch{const field=document.getElementById('draw-card-map');field?.focus();field?.select();notify('請長按複製地圖連結');}
+  return;
+ }
+ if(action==='send-draw-card'){
+  if(!drawShare)return;
+  const current=drawShare,blob=await current.photo;
+  if(!blob||drawShare!==current)return;
+  const file=new File([blob],'今天抽到.png',{type:'image/png'});
+  const payload={files:[file]};
+  if(navigator.canShare?.(payload)){
+   try{await navigator.share({...payload,text:current.map});return;}
+   catch(error){if(error.name==='AbortError')return;}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=file.name;a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),30000);notify('圖片已下載，可在 LINE 傳送');
+  return;
+ }
+ if(action==='list-members'){
+  if(active!==value||roomState?.type!=='list'||!member)return;
+  modal(title('成員名單')+'<div id="members-list-content" aria-live="polite">載入中…</div>');
+  const panel=document.getElementById('members-list-content');
+  const current=()=>active===value&&panel?.isConnected&&panel.closest('dialog')?.open;
+  try{
+   const {f,db}=await connect();
+   const collection=f.collection(db,'rooms',value,'members');
+   const rows=[];let after;
+   while(current()){
+    const snapshot=await f.getDocsFromServer(f.query(collection,f.orderBy(f.documentId()),...(after?[f.startAfter(after)]:[]),f.limit(50)));
+    if(!current())return;
+    for(const doc of snapshot.docs){
+     const nick=doc.data().nick;
+     if(typeof nick==='string')rows.push({nick,me:doc.id===myUid});
+    }
+    if(snapshot.size<50)break;
+    after=snapshot.docs.at(-1);
+   }
+   if(!current())return;
+   rows.sort((a,b)=>Number(b.me)-Number(a.me)||a.nick.localeCompare(b.nick,'zh-TW'));
+   panel.innerHTML=`<p class="sub">共 ${rows.length} 人</p><ul>${rows.map(item=>`<li>${e(item.nick)}${item.me?'（你）':''}</li>`).join('')}</ul>`;
+  }catch{
+   if(current())panel.innerHTML='<p>目前讀不到成員名單。</p>'+btn('重試','list-members',value);
+  }
+  return;
+ }
+ if(action==='edit-draw-plan'){
+  if(!listEditor()||!token.test(value))return;
+  const room=active, {f,db}=await connect();
+  const snap=await f.getDoc(f.doc(db,'rooms',room,'drawLog',value));
+  if(active!==room||!listEditor())return;
+  if(!snap.exists())throw Error('找不到這筆抽選紀錄。');
+  const entry=snap.data();
+  modal(title('約時間／訂位')+`<p><b>${e(entry.name)}</b></p><p class="sub">只更新共同清單的紀錄，不會建立揪吃。</p>
+   <form data-form="save-draw-plan" data-id="${e(room+':'+value)}">
+    <label>約定時間（台灣時間）<input name="when" type="datetime-local" value="${e(entry.when?.replace(' ','T')||'')}"></label>
+    <label class="check"><input name="reserved" type="checkbox" ${entry.reserved?'checked':''}>已訂位</label>
+    <button class="primary">儲存</button>
+   </form>`);
+  return;
+ }
+ if(action==='toggle-draw-log'){
+  if(active!==value||roomState?.type!=='list')return;
+  drawLogOpen=!drawLogOpen;
+  if(drawLogOpen)watchDrawLog(value,await connect());
+  refreshRooms();
+  document.querySelector('[data-action="toggle-draw-log"]')?.focus();
+  return;
+ }
  if(action==='shared-filter'){
   if(roomState?.type==='list'&&listFilters.some(([key])=>key===value)){eatenFilter=value;refreshRooms();}
   return;
@@ -857,7 +1012,7 @@ export async function roomAction(action,value,fields) {
  }
  if(['share','copy-invite-link'].includes(action)){
   if(!roomState||active!==value||!token.test(value))return;
-  const url=new URL('./',location.href);url.searchParams.set('join',value);
+  const url=new URL('./',location.href);url.searchParams.set('join',value);if(roomState.type==='list')url.searchParams.set('list','1');
   if(action==='share'){
    modal(title('分享邀請')+`<div class="card">
    <div class="row invite-preview"><img src="icon-food-large-192.png" width="48" height="48" alt=""><div><strong>${e(roomState.name)}</strong><br><small>今天吃什麼</small></div></div>
@@ -997,6 +1152,26 @@ export async function roomAction(action,value,fields) {
   localStorage.setItem('eat-today-recovery-'+key,code);
   close();await watch(key,true);editRoom(key);return;
  }
+ if(action==='save-draw-plan'){
+  const [room,draw]=value.split(':');
+  if(active!==room||!listEditor()||!token.test(draw))throw Error('請重新開啟有編輯權限的共同清單。');
+  const when=String(fields.when||'').replace('T',' ');
+  if(when&&!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(when))throw Error('請填有效的約定日期和時間。');
+  await f.updateDoc(f.doc(db,'rooms',room,'drawLog',draw),{when,reserved:fields.reserved==='on'});
+  if(active===room){close();notify('約定已更新');}
+  return;
+ }
+ if(action==='shared-toggle-closed'){
+  const option=content.options?.find(item=>item.id===value);
+  if(!listEditor()||!option)throw Error('請重新開啟有編輯權限的共同清單。');
+  const closed=option.closed!==true;
+  const room=active;
+  if(closed&&!confirm('標為已歇業？店家會移到「已歇業」，不再參與抽選。'))return;
+  await f.updateDoc(f.doc(db,'rooms',room,'options',value),{closed});
+  if(active===room&&document.querySelector('#dialog[open] [data-action="shared-toggle-closed"]'))close();
+  notify(closed?'已標為歇業，不再抽到這家':'已恢復營業');
+  return;
+ }
  if(['shared-eaten','shared-again','shared-archive','shared-unarchive','save-shared-review'].includes(action)){
   const isReview=action==='save-shared-review';
   const [room,optionId]=isReview?value.split(':'):[active,value];
@@ -1107,7 +1282,7 @@ export async function roomAction(action,value,fields) {
   if(active===room)close();notify('店家已更新');return;
  }
  if(action==='add-option'){
-  const store=stores().find(item=>item.id===fields.source);
+  const store=stores().find(item=>item.id===fields.source&&item.closed!==true);
   const name=required(fields.name||store?.name,'店名');
   if(value!==active)throw Error('清單已切換，請重新開啟加店。');
   const sharedList=roomState?.type==='list';
@@ -1118,6 +1293,7 @@ export async function roomAction(action,value,fields) {
   if(sharedList)Object.assign(option,{recommender:member.nick,category:categoryChoice(fields),region:formatRegion(fields)});
   if(!sharedList&&roomState?.status!=='voting')throw Error('投票已截止，不能提名。');
   await f.setDoc(child('options',id()),option);
+  if(sharedList)recordTodayRestaurantAddition();
   clearRestaurantDraft(linked.url);
   if(active===value)close();return;
  }

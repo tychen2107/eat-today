@@ -127,7 +127,10 @@ export async function resolvePublicIG(post,signal,network=fetch){
  url.searchParams.set('data.caption.selector','.Caption');
  url.searchParams.set('data.caption.attr','html');
  const res=await network(url,{signal,credentials:'omit',referrerPolicy:'no-referrer'});
- if(res.status===429)return {status:'limit'};
+ if(res.status===429){
+  const body=await res.json().catch(()=>null);
+  return {status:body?.code==='ECONCURRENCY'?'busy':'limit'};
+ }
  if(!res.ok)throw Error('unavailable');
  const result=await res.json(), html=result?.data?.caption;
  if(result.status!=='success'||typeof html!=='string'||html.length>16000)return {status:'not_clear'};

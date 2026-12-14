@@ -1,5 +1,5 @@
-import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.45';
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.45';
+import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.50';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.50';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -20,7 +20,12 @@ const dialog = document.querySelector('#dialog');
 const body = document.querySelector('#dialog-body');
 const invite = new URL(location.href).searchParams.get('join') || '';
 let room = invite;
-if (invite) page = 'rooms';
+let pendingInvite = invite && new URL(location.href).searchParams.get('list') !== '1';
+if(invite){
+ shared=new URL(location.href).searchParams.get('list')==='1';
+ page=shared?'list':'rooms';
+}
+let personalClosed=false;
 const icons = ['<path d="M2 11 13 2l10 9M5 10v11h6v-5h4v5h6V10"/>','<rect x="5" y="4" width="15" height="18" rx="3"/><path d="M10 5V2h5v3m-6 6h7m-7 5h7"/>','<path d="m2 10 8 2-2 9H4zm12 2 8-2-2 11h-4zM12 2v4m-5-3 2 3m8-3-2 3"/>'];
 let noticeTimer;
 export function notify(message) {
@@ -94,6 +99,16 @@ function navigate(next) {
  window.scrollTo(0,0);
 }
 export const stores = ()=>data.stores;
+export function followRoomType(key,type){
+ if(room!==key||!['list','event'].includes(type))return;
+ pendingInvite=false;
+ const nextPage=type==='list'?'list':'rooms', nextShared=type==='list';
+ if(page===nextPage&&shared===nextShared)return;
+ if(invite===key&&backTrail.length===1&&backTrail[0].room===''){
+  Object.assign(backTrail[0],{page:nextPage,shared:nextShared});
+ }
+ page=nextPage;shared=nextShared;
+}
 export function editRoom(value) {
  if(value){navigate({page,room:value,shared});return;}
  const previousRoom=room;
@@ -134,7 +149,7 @@ function eligible() {
  return data.stores.filter(store=>{
   const min = Date.now()-Number(filter.days||0)*86400000;
   const [city,district]=regionParts(store);
-  return (!filter.category||store.categories.includes(filter.category))
+  return store.closed!==true && (!filter.category||store.categories.includes(filter.category))
     && (!filter.city||city===filter.city)&&(!filter.district||district===filter.district)
     && (!filter.meal || store.meals.includes(filter.meal))
     && (!filter.budget || (store.price!=='' && Number(store.price)<=Number(filter.budget)))
@@ -187,7 +202,7 @@ function home() {
 }
 function drawResult(store) {
  const latest = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
- return `<section class="card" id="draw-result"><h2>${e(store.name)}</h2>${latest?`<p>上次吃 ${e(latest.dish||'未填餐點')}${latest.rating?' · '+e(latest.rating)+' ★':''}</p>`:''}${store.note?`<p>${e(store.note)}</p>`:''}<div class="row">${btn('今天吃這家','meal-log',store.id,'primary')}${btn('再抽一次','pick')}${maps(store)}</div></section>`;
+ return `<section class="card" id="draw-result"><h2>${e(store.name)}</h2>${latest?`<p>上次吃 ${e(latest.dish||'未填餐點')}${latest.rating?' · '+e(latest.rating)+' ★':''}</p>`:''}${store.note?`<p>${e(store.note)}</p>`:''}<div class="row">${btn('今天吃這家','meal-log',store.id,'primary')}${btn('再抽一次','pick')}${maps(store)}${btn('標為已歇業','personal-toggle-closed',store.id)}</div></section>`;
 }
 const uniqueSorted=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
 const selectOptions=(values,current)=>values.map(value=>`<option value="${e(value)}"${value===current?' selected':''}>${e(value)}</option>`).join('');
@@ -220,6 +235,7 @@ function personalRegionFilters() {
 }
 function filteredStores() {
  return data.stores.filter(store=>{
+  if((store.closed===true)!==personalClosed)return false;
   const [city,district]=regionParts(store);
   return (!category||store.categories.includes(category))&&(!personalCity||city===personalCity)
    &&(!personalDistrict||district===personalDistrict)
@@ -231,7 +247,20 @@ function storeCards() {
 }
 function list() {
  return `<div class="row">${btn('我的清單','list-mode','','chip '+(!shared?'on':''))}${btn('共享清單','list-mode','shared','chip '+(shared?'on':''))}</div>`+
- (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類、區域或備註" aria-label="搜尋店家" value="${e(search)}">${chips(['全部',...data.categories],category||'全部','category')}${personalRegionFilters()}<div class="row">${btn('管理分類','personal-categories')}${category?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
+ (shared?roomsView('list',room):`<div class="card"><div class="between"><h2>我的清單</h2>${btn('＋ 加店','store','','primary')}</div><input id="search" placeholder="搜尋店名、分類、區域或備註" aria-label="搜尋店家" value="${e(search)}"><div class="row">${btn('一般清單','personal-closed-filter','open',personalClosed?'light':'primary')}${btn('已歇業','personal-closed-filter','closed',personalClosed?'primary':'light')}</div>${chips(['全部',...data.categories],category||'全部','category')}${personalRegionFilters()}<div class="row">${btn('管理分類','personal-categories')}${category&&!personalClosed?btn('從這個分類抽','category-pick'):''}</div></div><div id="store-cards">${storeCards()}</div>`);
+}
+const restaurantAddsKey='eat-today-restaurant-additions-1';
+let fallbackAdds=null;
+function savedSmallRecord(key){
+ try{return JSON.parse(localStorage.getItem(key)||'null');}catch{return null;}
+}
+function todaysRestaurantAdds(){
+ const day=today(), record=savedSmallRecord(restaurantAddsKey)||fallbackAdds;
+ return record?.day===day&&Number.isSafeInteger(record.count)&&record.count>=0?record.count:0;
+}
+export function recordTodayRestaurantAddition(){
+ fallbackAdds={day:today(),count:todaysRestaurantAdds()+1};
+ try{localStorage.setItem(restaurantAddsKey,JSON.stringify(fallbackAdds));}catch{}
 }
 const linkDraftKey='eat-today-link-drafts-1';
 function rawLinkDrafts(){
@@ -292,7 +321,8 @@ export function restaurantLinkFields(saved='',knownStores=[]){
  removeDraftIdentities(savedDraftIdentities(knownStores));
  const drafts=linkDrafts();
  return `<details class="restaurant-link-box"${source||address?' open':''}><summary>${draftSummary(drafts)}</summary>
- <p class="sub">IG 免費自動辨識：同一網路每天最多查詢 5 次。無法辨識或額度用完時，可手動輸入店名和地址，或先收藏連結。</p>
+ <p class="sub">今天已加 <strong data-today-added>${todaysRestaurantAdds()}</strong> 間 <small>（這台裝置）</small></p>
+ <p class="sub">無法辨識時，可以手動輸入店名和地址，或先收藏連結。</p>
  <label>連結或分享文字<textarea name="linkText" maxlength="5000" rows="2" placeholder="貼 IG、Threads、Facebook 或 Google Maps 連結。也可一起貼店名、地址。">${e(source?.url||'')}</textarea></label>
  <label data-restaurant-drafts${drafts.length?'':' hidden'}>待整理連結<select name="linkDraft">${draftChoices(drafts)}</select></label>
  <label>地址 <small>選填</small><input name="linkAddress" maxlength="160" value="${e(address)}" placeholder="有地址可以帶入 Google Maps"></label>
@@ -381,7 +411,7 @@ function scheduleIGLookup(form,delay=0){
     if(igSessionResults.size>=25)igSessionResults.delete(igSessionResults.keys().next().value);
     igSessionResults.set(key,{...result,expires:Date.now()+7*86400000});saveIGResults();fillRestaurant(form,true,result);return;
    }
-   restaurantFieldNotice(form,result.status==='limit'?'IG 自動帶入暫時達到服務用量上限。可以先收藏原連結，稍後再試。':'這支 IG 貼文讀不到明確店名和地址。原連結可以先收藏，之後再整理。');
+   restaurantFieldNotice(form,result.status==='limit'?'IG 自動帶入暫時達到服務用量上限。可以先收藏原連結，稍後再試。':result.status==='busy'?'目前有太多查詢在跑，等一下再按「帶入店家資料」。':'這支 IG 貼文讀不到明確店名和地址。原連結可以先收藏，之後再整理。');
   }catch{if(current())restaurantFieldNotice(form,'目前讀不到這支 IG 貼文。可先收藏原連結，或貼上介紹文字。');}
   finally{clearTimeout(timeout);if(igLookups.get(form)===state)igLookups.delete(form);}
  },delay);
@@ -415,7 +445,7 @@ function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',not
 }
 function detail(store) {
  const logs = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(title(store.name)+`<p>${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(parseRestaurantNote(store.note).note)}</p>${restaurantNoteDetails(store.note)}${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
+ modal(title(store.name)+`<p>${store.closed===true?'<span class="tag">已歇業</span>':''}${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(parseRestaurantNote(store.note).note)}</p>${restaurantNoteDetails(store.note)}${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn(store.closed===true?'恢復營業':'標為已歇業','personal-toggle-closed',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
 }
 function logForm(store,log) {
  modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
@@ -427,8 +457,8 @@ export function render() {
  document.documentElement.style.setProperty('--line',accent);
  document.documentElement.style.setProperty('--wash',wash);
  document.querySelector('#nav').innerHTML=['首頁','清單','揪吃'].map((label,i)=>{
-  const target=['home','list','rooms'][i];
-  return `<button class="${page===target?'on':''}" data-action="nav" data-value="${target}" ${page===target?'aria-current="page"':''}><svg viewBox="0 0 25 24" aria-hidden="true">${icons[i]}</svg>${label}</button>`;
+  const target=['home','list','rooms'][i], here=page===target&&!(pendingInvite&&room===invite);
+  return `<button class="${here?'on':''}" data-action="nav" data-value="${target}" ${here?'aria-current="page"':''}><svg viewBox="0 0 25 24" aria-hidden="true">${icons[i]}</svg>${label}</button>`;
  }).join('');
  view.innerHTML=page==='home'?home():page==='list'?list():roomsView('event',room);
 }
@@ -491,6 +521,14 @@ const actions = {
  },
  store(value){storeForm(data.stores.find(x=>x.id===value));},
  'store-detail'(value){detail(data.stores.find(x=>x.id===value));},
+ 'personal-closed-filter'(value){personalClosed=value==='closed';render();},
+ 'personal-toggle-closed'(value){
+  const store=data.stores.find(x=>x.id===value);if(!store)return;
+  const updated={...store,closed:store.closed!==true};
+  if(updated.closed&&!confirm('標為已歇業？店家會移到「已歇業」，不再參與抽選。'))return;
+  save({...data,stores:data.stores.map(x=>x.id===value?updated:x)});
+  resetDraw();close();render();notify(updated.closed?'已標為歇業，不再抽到這家':'已恢復營業');
+ },
  'delete-store'(value){if(confirm('刪除店家與相關用餐紀錄？')){save({...data,stores:data.stores.filter(x=>x.id!==value),history:data.history.filter(x=>x.store!==value)});close();render();}},
  'meal-log'(value){logForm(data.stores.find(x=>x.id===value));},
  'edit-log'(value){const log=data.history.find(x=>x.id===value);logForm(data.stores.find(x=>x.id===log.store),log);},
@@ -580,8 +618,8 @@ document.addEventListener('submit',async event=>{
    const categories=[...new Set([...input.getAll('categories'),fields.newCategory?.trim()].filter(Boolean))];
    const {city,district,price,rating}=fields;
    const old=data.stores.find(x=>x.id===form.dataset.id);
-   const store={id:old?.id||id(),name,map:link.map,price,rating,note:link.note,minutes:old?.minutes??'',categories,meals:input.getAll('meals'),region:formatRegion({city,district})};
-   save({...data,stores:[...data.stores.filter(x=>x.id!==store.id),store],categories:[...new Set([...data.categories,...categories])]});clearRestaurantDraft(link.url);break;
+   const store={id:old?.id||id(),...(old?.closed===true?{closed:true}:{}),name,map:link.map,price,rating,note:link.note,minutes:old?.minutes??'',categories,meals:input.getAll('meals'),region:formatRegion({city,district})};
+   save({...data,stores:[...data.stores.filter(x=>x.id!==store.id),store],categories:[...new Set([...data.categories,...categories])]});if(!old)recordTodayRestaurantAddition();clearRestaurantDraft(link.url);break;
   }
   case 'meal-log': {
    const log={...fields,id:form.dataset.log||id(),store:form.dataset.id};
@@ -594,7 +632,7 @@ document.addEventListener('submit',async event=>{
  finally{if(submitter)submitter.disabled=false;}
 });
 if(invite){
- backTrail.push({page:'rooms',room:'',shared:false,scroll:0,nodes:null});
+ backTrail.push({page,room:'',shared,scroll:0,nodes:null});
  syncBackMarker();
 }
 render();
