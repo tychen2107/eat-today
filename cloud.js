@@ -1,7 +1,7 @@
-import {parseRestaurantNote} from './restaurant-links.js?v=1.0.51';
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.51';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.52';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.52';
 import {firebaseConfig} from './firebase-config.js';
-import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.51';
+import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.52';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -18,6 +18,15 @@ sharedStyles.rel='stylesheet';
 sharedStyles.href=new URL('./shared-list.css?v=1.0.36',import.meta.url).href;
 document.head.append(sharedStyles);
 document.addEventListener('change',event=>{
+ const picker=event.target.closest('[data-star-picker]');
+ if(picker&&event.target.name==='score'){
+  const score=Number(event.target.value);
+  picker.querySelectorAll('[data-star-value]').forEach(star=>{
+   star.toggleAttribute('data-filled',Number(star.dataset.starValue)<=score);
+  });
+  picker.querySelector('[data-star-value-label]').textContent='已選 '+score+' 星';
+  return;
+ }
  if(event.target.name==='category-choice'&&event.target.form){
   const input=event.target.form.elements.namedItem('new-category');
   if(!input)return;
@@ -154,10 +163,19 @@ function watchRatings(key,{f,db}){
   ratingsState='unavailable';refreshRooms();
  }));
 }
+const starPath='M12 2.8l2.8 5.85 6.45.9-4.63 4.58 1.04 6.38L12 17.48l-5.66 3.03 1.04-6.38-4.63-4.58 6.45-.9L12 2.8z';
+const starShape=()=>`<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="${starPath}"/></svg>`;
+function averageStars(score){
+ return `<span class="average-stars" aria-hidden="true">${[0,1,2,3,4].map(n=>{
+  const fill=Math.min(100,Math.max(0,Math.round((score-n)*100)));
+  return `<span class="average-star">${starShape()}<span class="average-star-fill" style="clip-path:inset(0 ${100-fill}% 0 0)">${starShape()}</span></span>`;
+ }).join('')}</span>`;
+}
 function sharedRating(option){
  const stats=ratingsByOption.get(option.id);
- const summary=ratingsState==='unavailable'?'暫時讀不到星等':ratingsState!=='ready'?'讀取星等中…':stats?.count?`★ ${(stats.total/stats.count).toFixed(1)}（${stats.count} 人）`:'還沒有人評分';
- return `<div class="row shared-rating"><span class="sub">${summary}</span>${btn(stats?.mine?'我的評分：'+stats.mine+' 星':'評分','edit-shared-rating',option.id)}</div>`;
+ const average=stats?.count?(stats.total/stats.count).toFixed(1):'';
+ const summary=ratingsState==='unavailable'?'暫時讀不到星等':ratingsState!=='ready'?'讀取星等中…':average?`${averageStars(Number(average))}<span aria-label="平均 ${average} 星，${stats.count} 人評分">${average}（${stats.count} 人）</span>`:'還沒有人評分';
+ return `<div class="row shared-rating"><span class="sub shared-score">${summary}</span>${btn(stats?.mine?'我的評分：'+stats.mine+' 星':'評分','edit-shared-rating',option.id)}</div>`;
 }
 function watchDrawLog(key,ctx){
  if(active!==key||roomState?.type!=='list'||drawLogState!=='idle')return;
@@ -799,8 +817,9 @@ export async function roomAction(action,value,fields) {
   const score=snap.exists()?snap.data().score:0;
   modal(title('我的店家評分')+`<p><b>${e(option.name)}</b></p>
    <form data-form="save-shared-rating" data-id="${e(room+':'+value)}">
-    <fieldset class="shared-stars"><legend>給這家店幾顆星？</legend>
-    <div class="row">${[1,2,3,4,5].map(n=>`<label class="check"><input type="radio" name="score" value="${n}"${n===score?' checked':''} required>${n} 星</label>`).join('')}</div></fieldset>
+    <fieldset class="shared-stars" data-star-picker><legend>給這家店幾顆星？</legend>
+    <div class="rating-stars">${[1,2,3,4,5].map(n=>`<label class="rating-star" data-star-value="${n}"${n<=score?' data-filled':''}><input type="radio" name="score" aria-label="${n} 星" value="${n}"${n===score?' checked':''} required>${starShape()}</label>`).join('')}</div>
+    <p class="sub" data-star-value-label aria-live="polite">${score?'已選 '+score+' 星':'點星星選分數'}</p></fieldset>
     <div class="row"><button class="primary">儲存</button>${validRating(score)?btn('移除我的評分','remove-shared-rating',room+':'+value):''}</div>
    </form>`);
   return;

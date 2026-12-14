@@ -15,7 +15,21 @@
 .order-choice input[type="radio"],.order-choice input[type="checkbox"]{flex:0 0 auto;width:1.1em;height:1.1em;margin:0;padding:0;accent-color:var(--accent)}
 .order-choice span{min-width:0;overflow-wrap:anywhere}
 .shared-rating{align-items:center;gap:.5rem;margin:.45rem 0}
-.shared-stars{margin-bottom:.7rem}
+ .shared-score{display:inline-flex;align-items:center;gap:.4rem;flex-wrap:wrap}
+.average-stars{display:inline-grid;grid-template-columns:repeat(5,14px);gap:2px}
+.average-star,.average-star svg{display:block;width:14px;height:14px}
+.average-star{position:relative}
+.average-star path,.rating-star path{fill:none;stroke:#96611e;stroke-width:1.25;stroke-linecap:round;stroke-linejoin:round}
+.average-star-fill{position:absolute;inset:0}
+.average-star-fill path,.rating-star[data-filled] path{fill:#e6a94d}
+.shared-stars{min-inline-size:0;margin:.65rem 0 .8rem;padding:.1rem 0 0;border:0}
+.shared-stars legend{padding:0}
+.shared-stars p{margin:.25rem 0 0}
+.rating-stars{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:clamp(2px,1vw,8px);max-width:280px}
+.rating-stars .rating-star{position:relative;display:grid;place-items:center;min-height:46px;margin:0;padding:0;cursor:pointer;border-radius:12px;-webkit-tap-highlight-color:transparent}
+.rating-star input{position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+.rating-star svg{display:block;width:clamp(24px,8vw,35px);height:auto;margin:4px;pointer-events:none}
+.rating-star input:focus-visible+svg{outline:2px solid var(--accent);outline-offset:3px;border-radius:4px}
 .draw-log ul{display:grid;gap:.55rem;padding-inline-start:1.2rem;margin-block:.45rem .15rem}
 .event-voting{margin-top:1.15rem}
 .event-voting-header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:.6rem .8rem}
@@ -29,7 +43,7 @@
 </style></head><body>
 <div class="app"><header><div class="brand"><img src="title.webp" alt="今天吃什麼"></div><button class="gear" data-action="settings" aria-label="設定">⚙</button></header><main id="view"><p class="empty" role="status">載入中…</p></main><nav id="nav" aria-label="主要導覽"></nav></div>
 <dialog id="dialog"><div id="dialog-body"></div></dialog><div id="notice" role="status"></div><script type="module">
-import('./app.js?v=1.0.51').catch(error=>{
+import('./app.js?v=1.0.52').catch(error=>{
  console.error(error);
  const view=document.querySelector('#view');
  const message=document.createElement('p');
