@@ -114,8 +114,22 @@ function captionDraft(html) {
   // A pin on its own could be a landmark or a category; require a short restaurant/branch label.
   return label&&/(?:鐵板燒|壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|[\p{L}\p{N}]{2,}店)(?:$|[\p{L}\p{N} ・．&'’（）()\s-]{1,28}店$)/u.test(label)?label:'';
  }).filter(Boolean));
- if(locationNames.length>1)return null;
- const name=explicit[0]||locationNames[0]||head||'';
+ // A storefront label may be followed by hours and phone before the address.
+ const contactLine=/^(?:[⏰⏱🕐☎📞🕒]\uFE0F*\s*[:：]?\s*\S|(?:營業時間|營業時段|電話|訂位電話|公休)\s*[:：]\s*\S)/u;
+ const shopLabel=/^(?:🏠|🏡|🏪|🍽\uFE0F?|📍)\uFE0F*\s*[:：]\s*([\p{L}\p{N}][\p{L}\p{M}\p{N}・．·&'’（）()\s\-－—]{1,69})$/u;
+ const contactNames=distinct(occurrences.flatMap(({index})=>{
+  const found=[];
+  for(let i=index-1;i>=Math.max(0,index-4);i--){
+   const match=lines[i].match(shopLabel);
+   if(match){found.push(textClean(match[1]));break;}
+   if(!contactLine.test(lines[i]))break;
+  }
+  return found;
+ }));
+ if(locationNames.length>1||contactNames.length>1)return null;
+ const labelled=distinct([...explicit,...locationNames,...contactNames]);
+ if(contactNames.length&&labelled.length>1)return null;
+ const name=explicit[0]||locationNames[0]||contactNames[0]||head||'';
  return name?{name,address:address[0]}:null;
 }
 
