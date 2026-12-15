@@ -106,7 +106,26 @@ function captionDraft(html) {
  const distinct=values=>[...new Set(values)];
  const address=distinct(addresses);
  const explicit=distinct(names);
- if(address.length!==1||explicit.length>1)return null;
+ if(explicit.length>1)return null;
+ // Mall guides often identify the branch by building and floor rather than street number.
+ const building=/(?:新光三越|遠東巨城|遠東百貨|遠百|微風|漢神|京站|百貨|購物中心|商場|購物廣場|美食街|誠品生活|LaLaport|SOGO|Mitsui\s+Outlet)/iu;
+ const floor=/(?:B\s*[1-9]\d*\s*F?|[1-9]\d*\s*(?:F|樓)|地下\s*[一二三四五六七八九十\d]+\s*樓)\s*[）)]?$/iu;
+ const venueLines=lines.flatMap((line,index)=>{
+  const label=line.match(/^(?:📍|📬|地址|地點|位置)\s*[:：]?\s*(.+)$/u)?.[1]?.trim();
+  return label&&label.length<=100&&building.test(label)&&floor.test(label)&&!/[,，、;；。!?！？\/／]/u.test(label)?[{label,index}]:[];
+ });
+ if(!address.length){
+  if(distinct(venueLines.map(x=>x.label)).length!==1)return null;
+  const names=distinct(venueLines.map(({index})=>{
+   const line=lines[index-1]||'';
+   const label=line.match(/^(?:(?:\p{Extended_Pictographic}\uFE0F?)[ \t]*[:：]?[ \t]*)?([\p{L}\p{N}][\p{L}\p{M}\p{N}・．·&'’（）() \-－—]{1,69})$/u)?.[1]?.trim();
+   if(!label||building.test(label)||floor.test(label))return '';
+   return /(?:燒肉|鐵板燒|壽喜燒|涮涮鍋|鍋物|火鍋|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|株式會社|料理|茶屋|冰室)/u.test(label)?label:'';
+  }).filter(Boolean));
+  const labels=distinct([...explicit,...names]);
+  return labels.length===1?{name:labels[0],address:venueLines[0].label}:null;
+ }
+ if(address.length!==1)return null;
  const head=lines[0]?.match(/^\s*[📍🏠🏪🍽️]*\s*([\p{Script=Han}\p{L}\p{N}・．&' ]{2,38}?(?:壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店))\s*(?:[-－—｜|]|$)/u)?.[1]?.trim();
  const locationNames=distinct(occurrences.map(({index})=>{
   const line=lines[index-1]||'';
