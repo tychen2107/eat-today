@@ -91,65 +91,71 @@ function plain(html) {
   return n>0&&n<=0x10ffff&&!(n>=0xd800&&n<=0xdfff)?String.fromCodePoint(n):'';
  });
 }
-function captionDraft(html) {
- const start=/<div\b[^>]*class=["']Caption["'][^>]*>/i.exec(html);
- if(!start)return null;
- const tail=html.slice(start.index+start[0].length);
- const end=tail.search(/<div\b[^>]*class=["']CaptionComments["']|<\/div\s*>/i);
- if(end<0||end>16000)return null;
- const caption=plain(tail.slice(0,end).replace(/<a\b[^>]*class=["']CaptionUsername["'][^>]*>[\s\S]*?<\/a\s*>/i,''));
+// Find locations first; pick a name from the same block, not from the whole post.
+const streetAddress=/(?:台北市|臺北市|新北市|基隆市|桃園市|新竹市|新竹縣|苗栗縣|台中市|臺中市|彰化縣|南投縣|雲林縣|嘉義市|嘉義縣|台南市|臺南市|高雄市|屏東縣|宜蘭縣|花蓮縣|台東縣|臺東縣|澎湖縣|金門縣|連江縣)\s*[\p{Script=Han}]{1,7}(?:區|鄉|鎮|市)\s*[^\r\n，。！!？?：:｜|；;]{1,55}?(?:大道|路|街|巷|弄)[^\r\n，。！!？?：:｜|；;]{0,35}?[0-9０-９]+(?:\s*[-－之]\s*[0-9０-９]+)?\s*號(?:之[0-9０-９]+)?(?:\s*[0-9０-９]+\s*樓)?/gu;
+const venueBuilding=/(?:新光三越|遠東巨城|遠東百貨|遠百|微風|漢神|京站|百貨|購物中心|商場|購物廣場|美食街|誠品生活|LaLaport|SOGO|Mitsui\s+Outlet)/iu;
+const venueFloor=/(?:B\s*[1-9]\d*\s*F?|[1-9]\d*\s*(?:F|樓)|地下\s*[一二三四五六七八九十\d]+\s*樓)\s*[）)]?$/iu;
+const labelBreak=/^[\p{P}\p{S}\p{Z}\t]+/u;
+const addressLabel=/^(?:店家地址|分店地址|地址|地點|位置)(?=[\p{P}\p{S}\p{Z}\t]|$)/u;
+const shopLabel=/^(?:店名|店家名稱|餐廳名稱|店家|餐廳)(?=[\p{P}\p{S}\p{Z}\t]|$)/u;
+const contact=/^(?:(?:營業時間|營業時段|週[一二三四五六日天]|時間|公休|電話|訂位電話|交通|營業|價位|低消)(?=[\p{P}\p{S}\p{Z}\t\d]|$)|[⏰⏱🕐☎📞🕒]|\d{1,2}[:：]\d{2})/u;
+const foodWord=/(?:鐵板燒|燒肉|壽喜燒|涮涮鍋|鍋物|火鍋|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|株式會社|料理|茶屋|冰室|店$)/u;
+function shopLine(line,{plainOK=false}={}){
+ const original=line.trim();
+ const marker=/^(?:\p{Extended_Pictographic}\uFE0F?\s*|\d{1,2}[.、．)）]\s*|[•●◆▪]\s*)/u;
+ const marked=marker.test(original);
+ const body=original.replace(marker,'').replace(labelBreak,'').trim();
+ if(!body||addressLabel.test(body)||contact.test(body)||venueFloor.test(body)&&venueBuilding.test(body))return '';
+ const explicit=shopLabel.test(body);
+ const name=(explicit?body.replace(shopLabel,'').replace(labelBreak,''):body).trim();
+ if(name.length<2||name.length>80||!/[\p{L}]/u.test(name)||/^https?:|^[@#＃]/iu.test(name))return '';
+ // Strong labels can contain any interior punctuation, including slashes and branch separators.
+ if(!explicit&&/[。！？!?；;＃#]|(?:推薦|必吃|吃到飽|好吃|我覺得|大家|這家|今天|套餐|CP值|平價).{0,20}/iu.test(name))return '';
+ if(explicit||((marked||foodWord.test(name)||plainOK)&&name.length<=54))return name;
+ return '';
+}
+function captionCandidates(html){
+ const caption=plain(html.replace(/<a\b[^>]*class=["']CaptionUsername["'][^>]*>[\s\S]*?<\/a\s*>/i,'')
+  .replace(/<\/(?:p|li|div)\s*>/gi,'\n'));
  const lines=caption.split(/\r?\n/).map(line=>line.trim()).filter(Boolean);
- const names=lines.map(line=>line.match(/^(?:店名|餐廳名稱|店家名稱)\s*[:：]\s*(.{1,80})$/u)?.[1]?.trim()).filter(Boolean);
- const addressPattern=/(?:[\u4e00-\u9fff]{1,4}[縣市])[\u4e00-\u9fff]{1,5}(?:區|鄉|鎮|市)[^\r\n，。！!？?：:]{1,60}?(?:路|街|大道|巷|弄)[^\r\n，。！!？?：:]{0,40}?\d+(?:[-之]\d+)?號(?:之\d+)?(?:\d+樓)?/gu;
- const occurrences=lines.flatMap((line,index)=>[...line.matchAll(addressPattern)].map(hit=>({value:hit[0],index})));
- const addresses=occurrences.map(hit=>hit.value);
- const distinct=values=>[...new Set(values)];
- const address=distinct(addresses);
- const explicit=distinct(names);
- if(explicit.length>1)return null;
- // Mall guides often identify the branch by building and floor rather than street number.
- const building=/(?:新光三越|遠東巨城|遠東百貨|遠百|微風|漢神|京站|百貨|購物中心|商場|購物廣場|美食街|誠品生活|LaLaport|SOGO|Mitsui\s+Outlet)/iu;
- const floor=/(?:B\s*[1-9]\d*\s*F?|[1-9]\d*\s*(?:F|樓)|地下\s*[一二三四五六七八九十\d]+\s*樓)\s*[）)]?$/iu;
- const venueLines=lines.flatMap((line,index)=>{
-  const label=line.match(/^(?:📍|📬|地址|地點|位置)\s*[:：]?\s*(.+)$/u)?.[1]?.trim();
-  return label&&label.length<=100&&building.test(label)&&floor.test(label)&&!/[,，、;；。!?！？\/／]/u.test(label)?[{label,index}]:[];
- });
- if(!address.length){
-  if(distinct(venueLines.map(x=>x.label)).length!==1)return null;
-  const names=distinct(venueLines.map(({index})=>{
-   const line=lines[index-1]||'';
-   const label=line.match(/^(?:(?:\p{Extended_Pictographic}\uFE0F?)[ \t]*[:：]?[ \t]*)?([\p{L}\p{N}][\p{L}\p{M}\p{N}・．·&'’（）() \-－—]{1,69})$/u)?.[1]?.trim();
-   if(!label||building.test(label)||floor.test(label))return '';
-   return /(?:燒肉|鐵板燒|壽喜燒|涮涮鍋|鍋物|火鍋|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|株式會社|料理|茶屋|冰室)/u.test(label)?label:'';
-  }).filter(Boolean));
-  const labels=distinct([...explicit,...names]);
-  return labels.length===1?{name:labels[0],address:venueLines[0].label}:null;
- }
- if(address.length!==1)return null;
- const head=lines[0]?.match(/^\s*[📍🏠🏪🍽️]*\s*([\p{Script=Han}\p{L}\p{N}・．&' ]{2,38}?(?:壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店))\s*(?:[-－—｜|]|$)/u)?.[1]?.trim();
- const locationNames=distinct(occurrences.map(({index})=>{
-  const line=lines[index-1]||'';
-  const label=line.match(/^📍\s*([\p{L}\p{N}・．&'’（）()\s-]{2,50})$/u)?.[1]?.trim();
-  // A pin on its own could be a landmark or a category; require a short restaurant/branch label.
-  return label&&/(?:鐵板燒|壽喜燒|涮涮鍋|鍋物|火鍋|燒肉|餐廳|食堂|咖啡|甜點|拉麵|小館|小吃|餐酒館|居酒屋|牛排|專門店|分店|[\p{L}\p{N}]{2,}店)(?:$|[\p{L}\p{N} ・．&'’（）()\s-]{1,28}店$)/u.test(label)?label:'';
- }).filter(Boolean));
- // A storefront label may be followed by hours and phone before the address.
- const contactLine=/^(?:[⏰⏱🕐☎📞🕒]\uFE0F*\s*[:：]?\s*\S|(?:營業時間|營業時段|電話|訂位電話|公休)\s*[:：]\s*\S)/u;
- const shopLabel=/^(?:🏠|🏡|🏪|🍽\uFE0F?|📍)\uFE0F*\s*[:：]\s*([\p{L}\p{N}][\p{L}\p{M}\p{N}・．·&'’（）()\s\-－—]{1,69})$/u;
- const contactNames=distinct(occurrences.flatMap(({index})=>{
-  const found=[];
-  for(let i=index-1;i>=Math.max(0,index-4);i--){
-   const match=lines[i].match(shopLabel);
-   if(match){found.push(textClean(match[1]));break;}
-   if(!contactLine.test(lines[i]))break;
+ const anchors=[];
+ for(let index=0;index<lines.length;index++){
+  const line=lines[index];
+  const streets=[...line.matchAll(streetAddress)];
+  if(streets.length){
+   for(const hit of streets)anchors.push({index,address:textClean(hit[0]),prefix:streets.length===1?line.slice(0,hit.index):''});
+   continue;
   }
-  return found;
- }));
- if(locationNames.length>1||contactNames.length>1)return null;
- const labelled=distinct([...explicit,...locationNames,...contactNames]);
- if(contactNames.length&&labelled.length>1)return null;
- const name=explicit[0]||locationNames[0]||contactNames[0]||head||'';
- return name?{name,address:address[0]}:null;
+  const unmarked=line.replace(/^(?:📍|📬|🗺️?)\s*/u,'');
+  const label=unmarked.replace(addressLabel,'').replace(labelBreak,'').trim();
+  if(label.length<=100&&venueBuilding.test(label)&&venueFloor.test(label)&&!/[,，。!?！？]/u.test(label))anchors.push({index,address:label,prefix:''});
+ }
+ const counts=new Map();
+ for(const {index} of anchors)counts.set(index,(counts.get(index)||0)+1);
+ const out=[];
+ let previous=-1;
+ for(const {index,address,prefix} of anchors){
+  let name=shopLine(prefix.replace(/(?:店家地址|分店地址|地址|地點|位置)?[\p{P}\p{S}\p{Z}\s]+$/u,''));
+  // When a line holds more than one address, don't guess which name belongs to each.
+  if(!name&&previous!==index&&counts.get(index)===1){
+   for(let i=index-1;i>previous&&i>=index-4;i--){
+    if(contact.test(lines[i]))continue;
+    const sectionStart=i===0||i===previous+1;
+    const labelledAddress=addressLabel.test(lines[index].replace(/^📍\s*/u,''));
+    name=shopLine(lines[i],{plainOK:(sectionStart||labelledAddress)&&i===index-1&&lines[i].length<=30});
+    break;
+   }
+   if(!name&&anchors.length===1){
+    const heading=lines[0]?.match(/^(.{2,55}?)\s+[-－—|｜]\s+/u)?.[1]||lines[0]||'';
+    const reviewHeading=heading.match(/^(.{2,50}?)[-－—|｜:：](?:\s*)(?:要收|值得|必吃|好吃|推薦|超推|再訪|回訪|我的|我覺得|這家).*/u)?.[1]||heading;
+    if(index>0&&foodWord.test(reviewHeading))name=shopLine(reviewHeading);
+   }
+  }
+  previous=index;
+  if(!out.some(item=>item.name===name&&item.address===address))out.push({name,address});
+ }
+ // Prefer a matched pair over an address-only duplicate in the same post.
+ return out.filter(item=>item.name||!out.some(other=>other.name&&other.address===item.address)).slice(0,20);
 }
 
 // Only a canonical public post URL is sent. No IG account, sharing parameters, or app data.
@@ -167,6 +173,7 @@ export async function resolvePublicIG(post,signal,network=fetch){
  if(!res.ok)throw Error('unavailable');
  const result=await res.json(), html=result?.data?.caption;
  if(result.status!=='success'||typeof html!=='string'||html.length>16000)return {status:'not_clear'};
- const draft=captionDraft('<div class="Caption">'+html+'</div>');
- return draft?{status:'found',...draft}:{status:'not_clear'};
+ const candidates=captionCandidates(html);
+ if(candidates.length===1&&candidates[0].name)return {status:'found',...candidates[0]};
+ return candidates.length?{status:'choices',candidates}:{status:'not_clear'};
 }
