@@ -1,5 +1,5 @@
-import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.56';
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.56';
+import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.57';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.57';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -145,8 +145,78 @@ function settings() {
 function chips(items,selected,action,extra='') {
  return `<div class="chips ${extra||'scroll'}">${items.map(item=>btn(item,action,item,'chip '+(selected===item?'on':''))).join('')}</div>`;
 }
-function eligible() {
- return data.stores.filter(store=>{
+
+// The same private, device-local preference applies to personal or shared draws.
+// A shared shop is keyed by its room as well as its ID; never write this preference to Firebase.
+const drawPauseKey='eat-today-draw-pauses-1';
+const drawPauseId=(scope,store)=>JSON.stringify([scope,String(store)]);
+let pauseTimer;
+function readDrawPauses(){
+ try{
+  const list=JSON.parse(localStorage.getItem(drawPauseKey)||'[]');
+  return new Map(Array.isArray(list)?list.filter(x=>Array.isArray(x)&&x.length===2&&typeof x[0]==='string'&&Number.isSafeInteger(x[1])):[]);
+ }catch{return new Map();}
+}
+export function nextDrawWeek(now=Date.now()){
+ const day=todayAt(now);
+ const zoned=new Date(day+'T00:00:00+08:00');
+ const weekday=new Date(day+'T00:00:00Z').getUTCDay();
+ return zoned.getTime()+((8-weekday)%7||7)*86400000;
+}
+const todayAt=now=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).format(new Date(now));
+const pauseDate=until=>new Intl.DateTimeFormat('zh-TW',{timeZone:'Asia/Taipei',month:'numeric',day:'numeric'}).format(until);
+const drawPauseUntil=(scope,store,pauses=readDrawPauses())=>pauses.get(drawPauseId(scope,store))||0;
+export function availableDrawStores(scope,stores){
+ const pauses=readDrawPauses(),now=Date.now();
+ return stores.filter(store=>drawPauseUntil(scope,store.id,pauses)<=now);
+}
+function scheduleDrawPause(){
+ clearTimeout(pauseTimer);
+ const now=Date.now(), next=Math.min(...[...readDrawPauses().values()].filter(x=>x>now));
+ if(next!==Infinity)pauseTimer=setTimeout(()=>{scheduleDrawPause();if(!drawing)render();},Math.min(2147483647,next-now+50));
+}
+function writeDrawPause(scope,store,until){
+ const now=Date.now(), pauses=new Map([...readDrawPauses()].filter(([,at])=>at>now)), id=drawPauseId(scope,store);
+ if(until)pauses.set(id,until);else pauses.delete(id);
+ localStorage.setItem(drawPauseKey,JSON.stringify([...pauses]));
+ scheduleDrawPause();
+}
+addEventListener('storage',event=>{
+ if(event.key===drawPauseKey){scheduleDrawPause();if(!drawing)render();}
+});
+addEventListener('pageshow',scheduleDrawPause);
+const pauseItems=(scope,stores)=>{
+ const pauses=readDrawPauses(),now=Date.now();
+ return stores.map(store=>({store,until:drawPauseUntil(scope,store.id,pauses)})).filter(x=>x.until>now).sort((a,b)=>a.until-b.until);
+};
+export function drawPauseButton(scope,store,action='pause-draw-store'){
+ if(store.closed===true||store.disposition==='archive')return '';
+ const until=drawPauseUntil(scope,store.id);
+ return btn(until>Date.now()?'暫停至 '+pauseDate(until):'暫時不要抽到這家',action,store.id);
+}
+export function drawPauseManagerButton(scope,stores,value='',action='draw-pauses'){
+ const count=pauseItems(scope,stores).length;
+ return count?btn('暫停抽選（'+count+' 家）',action,value):'';
+}
+export function showDrawPause(scope,store,action='set-draw-pause'){
+ const until=drawPauseUntil(scope,store.id),next=nextDrawWeek();
+ modal(title(store.name)+`<p class="sub">只影響你在這台裝置的抽選；清單和紀錄不會改動。</p>
+ ${until>Date.now()?`<p>暫停至 ${e(pauseDate(until))}，當天起會重新參加抽選。</p>${btn('恢復抽選',action+':undo',store.id,'primary')}`:`<p>到 ${e(pauseDate(next))}（下週一）起會重新參加抽選。</p>${btn('下週再抽到',action,store.id,'primary')}`}`);
+}
+export function showDrawPauses(scope,stores,action='set-draw-pause'){
+ const list=pauseItems(scope,stores);
+ modal(title('暫停抽選')+(list.length?list.map(({store,until})=>`<section class="card"><strong>${e(store.name)}</strong><p class="sub">暫停至 ${e(pauseDate(until))}，當天起可以再抽到。</p>${btn('恢復抽選',action+':undo',store.id)}</section>`).join(''):'<p class="empty">目前沒有暫停抽選的店家。</p>'));
+}
+export function changeDrawPause(scope,store,restore=false){
+ if(!store)return;
+ if(!restore&&(store.closed===true||store.disposition==='archive'))return;
+ writeDrawPause(scope,store.id,restore?0:nextDrawWeek());
+ if(scope==='personal')resetDraw();
+ close();render();
+ notify(restore?'已恢復抽選':'已暫停這家，下週一會恢復抽選');
+}
+function eligible(includePaused=false) {
+ const matches=data.stores.filter(store=>{
   const min = Date.now()-Number(filter.days||0)*86400000;
   const [city,district]=regionParts(store);
   return store.closed!==true && (!filter.category||store.categories.includes(filter.category))
@@ -156,6 +226,7 @@ function eligible() {
     && (!filter.mood || [store.name,store.note,...store.categories].some(value=>value.toLowerCase().includes(filter.mood.toLowerCase())))
     && (!filter.days || !data.history.some(entry=>entry.store===store.id && Date.parse(entry.date+'T12:00:00+08:00')>=min));
  });
+ return includePaused?matches:availableDrawStores('personal',matches);
 }
 function pick(pool=eligible()) {
  tried=true;
@@ -184,7 +255,7 @@ async function animatePick() {
  document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});
  await playDrawReel(pool,document.querySelector('#draw-reel'));
  if(sequence!==drawSequence)return;
- drawing=false;pick(pool);
+ drawing=false;pick(availableDrawStores('personal',pool));
  if(page==='home'){
   render();
   document.querySelector('#draw-result')?.scrollIntoView({block:'nearest'});
@@ -196,13 +267,14 @@ function storeTags(store) {
 function home() {
  const selected = data.stores.find(store=>store.id===result);
  const count=eligible().length;
+ const empty=!count&&eligible(true).length?'符合條件的店家都暫停抽選了。':!count&&data.stores.length?'目前沒有符合條件的店家。':'';
  const restricted=Object.values(filter).some(Boolean);
  return `${chips(['全部',...meals],filter.meal||'全部','meal','meal-chips')}<div class="center"><img class="hero" src="${themeImage(data.theme)}" alt="${themes[data.theme][0]}插畫"><button class="primary draw" data-action="pick" ${drawing||!count?'disabled':''}><img src="button.webp" alt="幫我決定"></button><p class="sub draw-count" aria-live="polite">符合條件 ${count} 家</p>
- <div>${btn('抽選條件','filters','','plain')}${!count&&restricted?btn('清除條件','reset-draw-conditions'):''}${!data.stores.length?btn('＋ 加店','store'):''}</div></div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
+ <div>${btn('抽選條件','filters','','plain')}${drawPauseManagerButton('personal',data.stores)}${!count&&restricted?btn('清除條件','reset-draw-conditions'):''}${!data.stores.length?btn('＋ 加店','store'):''}</div>${empty?`<p class="sub" role="status">${e(empty)}</p>`:''}</div>${drawing?'<section class="card center draw-reel" id="draw-result" role="status">抽選中<div id="draw-reel" aria-hidden="true"></div></section>':selected?drawResult(selected):tried?`<div class="card center">${data.stores.length?'目前沒有符合條件的店家。':'先收藏幾家店，就能開始抽。'}${!data.stores.length?btn('＋ 加店','store'):''}</div>`:''}`;
 }
 function drawResult(store) {
  const latest = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date))[0];
- return `<section class="card" id="draw-result"><h2>${e(store.name)}</h2>${latest?`<p>上次吃 ${e(latest.dish||'未填餐點')}${latest.rating?' · '+e(latest.rating)+' ★':''}</p>`:''}${store.note?`<p>${e(store.note)}</p>`:''}<div class="row">${btn('今天吃這家','meal-log',store.id,'primary')}${btn('再抽一次','pick')}${maps(store)}${btn('標為已歇業','personal-toggle-closed',store.id)}</div></section>`;
+ return `<section class="card" id="draw-result"><h2>${e(store.name)}</h2>${latest?`<p>上次吃 ${e(latest.dish||'未填餐點')}${latest.rating?' · '+e(latest.rating)+' ★':''}</p>`:''}${store.note?`<p>${e(store.note)}</p>`:''}<div class="row">${btn('今天吃這家','meal-log',store.id,'primary')}${btn('再抽一次','pick')}${maps(store)}${drawPauseButton('personal',store)}${btn('標為已歇業','personal-toggle-closed',store.id)}</div></section>`;
 }
 const uniqueSorted=values=>[...new Set(values.filter(Boolean))].sort((a,b)=>a.localeCompare(b,'zh-TW'));
 const selectOptions=(values,current)=>values.map(value=>`<option value="${e(value)}"${value===current?' selected':''}>${e(value)}</option>`).join('');
@@ -489,7 +561,7 @@ function storeForm(store={id:'',name:'',map:'',price:'',minutes:'',rating:'',not
 }
 function detail(store) {
  const logs = data.history.filter(x=>x.store===store.id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(title(store.name)+`<p>${store.closed===true?'<span class="tag">已歇業</span>':''}${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(parseRestaurantNote(store.note).note)}</p>${restaurantNoteDetails(store.note)}${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${btn(store.closed===true?'恢復營業':'標為已歇業','personal-toggle-closed',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
+ modal(title(store.name)+`<p>${store.closed===true?'<span class="tag">已歇業</span>':''}${storeTags(store)}</p>${regionLabel(store)?'<p class="sub">'+e(regionLabel(store))+'</p>':''}<p>${e(parseRestaurantNote(store.note).note)}</p>${restaurantNoteDetails(store.note)}${store.rating?`<p>店家評價 ${e(store.rating)} ★</p>`:''}<div class="row">${maps(store)}${btn('編輯','store',store.id)}${btn('記錄用餐','meal-log',store.id)}${drawPauseButton('personal',store)}${btn(store.closed===true?'恢復營業':'標為已歇業','personal-toggle-closed',store.id)}${btn('刪除','delete-store',store.id,'danger')}</div><h3>用餐紀錄</h3>${logs.map(log=>`<div class="card"><div class="between"><b>${e(log.date)}　${e(log.dish)}</b><small>${e(log.rating||'')}${log.rating?' ★':''}</small></div>${log.companions?'<p>同行 '+e(log.companions)+'</p>':''}<p>${e(log.note)}</p><div class="row">${btn('編輯','edit-log',log.id)}${btn('刪除','delete-log',log.id,'danger')}</div></div>`).join('')||'<p class="sub">還沒有紀錄。</p>'}`);
 }
 function logForm(store,log) {
  modal(title(store.name)+`<form data-form="meal-log" data-id="${e(store.id)}" data-log="${e(log?.id)}"><label>日期<input type="date" name="date" required value="${e(log?.date||today())}"></label><label>跟誰去吃<input name="companions" maxlength="100" value="${e(log?.companions)}"></label><label>點了什麼<input name="dish" maxlength="100" value="${e(log?.dish)}"></label><label>餐點評價（1–5 顆星）<input name="rating" type="number" min="1" max="5" value="${e(log?.rating)}"></label><label>備註<textarea name="note" maxlength="1000">${e(log?.note)}</textarea></label><button class="primary">儲存用餐紀錄</button></form>`);
@@ -537,6 +609,10 @@ const actions = {
  theme(value){if(themes[value])save({...data,theme:value,themeChosen:true});render();settings();},
  meal(value){resetDraw();filter.meal=value==='全部'?'':value;render();},
  pick:animatePick,
+ 'pause-draw-store'(id){const store=data.stores.find(x=>x.id===id);if(store)showDrawPause('personal',store);},
+ 'draw-pauses'(){showDrawPauses('personal',data.stores);},
+ 'set-draw-pause'(id){changeDrawPause('personal',data.stores.find(x=>x.id===id));},
+ 'set-draw-pause:undo'(id){changeDrawPause('personal',data.stores.find(x=>x.id===id),true);},
  'reset-draw-conditions'(){resetDraw();filter={};render();},
  category(value){category=value==='全部'?'':value;render();},
  'personal-categories':personalCategories,
@@ -681,6 +757,7 @@ if(invite){
  syncBackMarker();
 }
 render();
+scheduleDrawPause();
 const shareParams=new URL(location.href).searchParams;
 if(shareParams.has('shareTitle')||shareParams.has('shareText')||shareParams.has('shareUrl')){
  const raw=[shareParams.get('shareTitle'),shareParams.get('shareText'),shareParams.get('shareUrl')].filter(Boolean).join('\n').slice(0,5000);

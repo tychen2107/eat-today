@@ -1,7 +1,7 @@
-import {parseRestaurantNote} from './restaurant-links.js?v=1.0.56';
-import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.56';
+import {parseRestaurantNote} from './restaurant-links.js?v=1.0.57';
+import {menuConfig,orderLines,variantKey,variantLabel,validateLine,countMains,checkStock,totals,NO_MEAL,isNoMeal} from './ordering.js?v=1.0.57';
 import {firebaseConfig} from './firebase-config.js';
-import {followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.56';
+import {availableDrawStores, changeDrawPause, drawPauseButton, drawPauseManagerButton, showDrawPause, showDrawPauses, followRoomType, clearRestaurantDraft, recordTodayRestaurantAddition, restaurantFormValues, restaurantLinkFields, restaurantNoteDetails, backFromRoom, btn, close, e, editRoom, id, mapURL, maps, modal, notify, playDrawReel, refreshRooms, stores, title} from './app.js?v=1.0.57';
 
 export const configured = Boolean(firebaseConfig?.projectId && firebaseConfig?.apiKey);
 const sdk = 'https://www.gstatic.com/firebasejs/11.10.0/';
@@ -331,8 +331,9 @@ async function copyOrders(byItem=false) {
 }
 async function drawShared(key) {
  if(active!==key||roomState?.type!=='list'||sharedDrawBusy)return;
- const pool=filteredSharedOptions(content.options||[]).filter(option=>option.closed!==true&&option.disposition!=='archive');
- if(!pool.length){notify('目前沒有符合條件的店家');return;}
+ const matches=filteredSharedOptions(content.options||[]).filter(option=>option.closed!==true&&option.disposition!=='archive');
+ const pool=availableDrawStores(key,matches);
+ if(!pool.length){notify(matches.length?'符合條件的店家都暫停抽選了。':'目前沒有符合條件的店家');return;}
  const alternatives=pool.filter(option=>option.id!==lastSharedDraw);
  const choices=alternatives.length?alternatives:pool;
  const winner=choices[Math.floor(Math.random()*choices.length)];
@@ -342,10 +343,11 @@ async function drawShared(key) {
  try{
   await playDrawReel(pool,reel);
   if(active!==key||!reel||document.getElementById('draw-reel')!==reel||!reel.closest('dialog')?.open)return;
+  if(!availableDrawStores(key,[winner]).length){close();notify('這家已暫停抽選，請再抽一次。');return;}
   lastSharedDraw=winner.id;
   const draft=id();
   modal(title('共同清單抽選')+`<h3>${e(winner.name)}</h3>${regionLabel(winner)?'<p>'+e(regionLabel(winner))+'</p>':''}
-  <div class="row">${maps(winner)}${btn('再抽一次','draw-shared',key,'primary')}${btn('分享卡片','share-draw-result',winner.id)}${listEditor()?btn('標為已歇業','shared-toggle-closed',winner.id):''}<span data-draw-plan-slot="${draft}"></span></div>`);
+  <div class="row">${maps(winner)}${btn('再抽一次','draw-shared',key,'primary')}${btn('分享卡片','share-draw-result',winner.id)}${drawPauseButton(key,winner,'pause-shared-draw-store')}${listEditor()?btn('標為已歇業','shared-toggle-closed',winner.id):''}<span data-draw-plan-slot="${draft}"></span></div>`);
   const nick=member?.nick;
   if(nick)void connect().then(({f,db})=>f.setDoc(f.doc(db,'rooms',key,'drawLog',draft),{
    name:winner.name,nick,option:winner.id,at:f.serverTimestamp()
@@ -417,6 +419,7 @@ export function roomsView(type,key) {
  const districts=uniqueSorted(locations.filter(([city])=>!cityFilter||city===cityFilter).map(([,district])=>district));
  if(r.type==='list'&&districtFilter&&!districts.includes(districtFilter))districtFilter='';
  const visible=r.type==='list'?filteredSharedOptions(options):options;
+ const drawCount=r.type==='list'?availableDrawStores(key,visible.filter(option=>option.closed!==true&&option.disposition!=='archive')).length:0;
  const canEditMenus=isAdmin&&['ordering','closed','cancelled'].includes(r.status);
  const menus=eventMenuPhotos(r);
  const picked=options.find(option=>option.id===r.winner);
@@ -448,7 +451,7 @@ export function roomsView(type,key) {
  <select id="shared-district-filter" aria-label="行政區"><option value="">所有行政區</option>${districts.map(district=>`<option value="${e(district)}"${district===districtFilter?' selected':''}>${e(district)}</option>`).join('')}</select>
  </div>`:''}
  <div class="row" aria-label="用餐狀態">${listFilters.map(([filter,label])=>btn(label,'shared-filter',filter,eatenFilter===filter?'primary':'light')).join('')}</div>
- ${['archive','closed'].includes(eatenFilter)?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${visible.length} 家</span>${visible.length?btn('從這些店抽','draw-shared',key,'primary'):(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}</div>`}
+ ${['archive','closed'].includes(eatenFilter)?'':`<div class="row shared-draw-controls"><span class="sub" aria-live="polite">符合條件 ${drawCount} 家</span>${drawCount?btn('從這些店抽','draw-shared',key,'primary'):visible.length?'<span class="sub" role="status">符合條件的店家都暫停抽選了。</span>':(categoryFilter||cityFilter||districtFilter||eatenFilter!=='all')?btn('清除條件','reset-shared-conditions'):''}${drawPauseManagerButton(key,options,key,'shared-draw-pauses')}</div>`}
  </div>
  ${drawLogPanel(key)}
  ${visible.map(option=>optionCard(option,votes,r.status,isAdmin,r.type)).join('')||'<p class="empty">這個篩選下沒有店家。</p>'}`
@@ -1037,6 +1040,14 @@ export async function roomAction(action,value,fields) {
  }
  if(action==='copy-orders'){await copyOrders();return;}
  if(action==='draw-shared'){await drawShared(value);return;}
+ if(['pause-shared-draw-store','shared-draw-pauses','set-shared-draw-pause','set-shared-draw-pause:undo'].includes(action)){
+  if(!active||roomState?.type!=='list'||!member)return;
+  const stores=content.options||[],store=stores.find(item=>item.id===value);
+  if(action==='shared-draw-pauses'){if(value===active)showDrawPauses(active,stores,'set-shared-draw-pause');}
+  else if(action==='pause-shared-draw-store'){if(store)showDrawPause(active,store,'set-shared-draw-pause');}
+  else changeDrawPause(active,store,action.endsWith(':undo'));
+  return;
+ }
  if(action==='reset-shared-conditions'){
   categoryFilter='';cityFilter='';districtFilter='';eatenFilter='all';refreshRooms();return;
  }
