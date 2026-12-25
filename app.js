@@ -1,5 +1,5 @@
 import {readRestaurantShare, instagramPost, restaurantDraftIdentity, resolvePublicIG, searchMap, parseRestaurantNote, composeRestaurantNote} from './restaurant-links.js?v=1.0.57';
-import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.57';
+import {cloud, configured, formatRegion, regionFields, regionLabel, regionParts, roomsView, roomAction} from './cloud.js?v=1.0.58';
 
 const themes = {
  bento:['便當','#536938','#e6ebd7'], dessert:['甜點','#884862','#f3dbe8'],
@@ -41,12 +41,16 @@ const today = ()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Taipei'}).form
 export const btn = (text,action,value='',style='light')=>`<button type="button" class="${style}" data-action="${action}" data-value="${e(value)}">${e(text)}</button>`;
 const backTrail=[];
 const backMarker=String(Date.now())+'-'+Math.random();
-let clearingBackMarker=false;
-function syncBackMarker() {
- if(clearingBackMarker)return;
- const hasMarker=history.state?.eatTodayBack===backMarker;
- if(backTrail.length&&!hasMarker)history.pushState({eatTodayBack:backMarker},'',location.href);
- else if(!backTrail.length&&hasMarker){clearingBackMarker=true;history.back();}
+let clearingBackMarker=false,handling=false,activeDepth=0;
+const marker="eatTodayBack58",token=backMarker;
+const depth=()=>backTrail.length;
+function historyDepth(){const s=history.state;return s?.[marker]===token&&Number.isSafeInteger(s.backDepth)?s.backDepth:0;}
+function goDepth(delta){if(delta){clearingBackMarker=true;history.go(delta);}}
+function syncBackMarker(){
+ if(clearingBackMarker||handling)return;
+ const want=depth(),current=historyDepth();activeDepth=current;
+ if(want<current){goDepth(want-current);return;}
+ for(let level=current+1;level<=want;level++){history.pushState({...history.state,[marker]:token,backDepth:level},'',location.href);activeDepth=level;}
 }
 function remember() {
  backTrail.push({page,room,shared,scroll:window.scrollY,nodes:dialog.open?[...body.childNodes]:null});
@@ -69,10 +73,13 @@ function back() {
  syncBackMarker();
 }
 window.addEventListener('popstate',()=>{
- if(clearingBackMarker)clearingBackMarker=false;
- else if(history.state?.eatTodayBack!==backMarker)goBack();
+ const landed=historyDepth(),prior=activeDepth;activeDepth=landed;
+ if(clearingBackMarker){clearingBackMarker=false;syncBackMarker();return;}
+ if(landed>=prior){syncBackMarker();return;}
+ handling=true;try{goBack();}finally{handling=false;}
+ const want=depth();if(want>landed&&want<=prior){goDepth(want-landed);return;}
  syncBackMarker();
-});
+ });
 dialog.addEventListener('cancel',event=>{event.preventDefault();back();});
 export const title = value=>`<div class="between"><h2>${e(value)}</h2>${btn('上一頁','app-back','','plain')}</div>`;
 export function modal(html) {
